@@ -123,6 +123,7 @@ contract Treasury is ITreasury, ReentrancyGuard {
   error InvalidConnectionNonce(uint256 expected, uint256 actual);
   error PaymentModeMismatch(PaymentMode expected, PaymentMode actual);
   error MerchantMismatch(address expected, address actual);
+  error InvalidMerchantStatusNonce(uint256 expected, uint256 actual);
 
   modifier onlyOwner() {
     if (msg.sender != owner) revert Unauthorized(msg.sender);
@@ -417,6 +418,10 @@ contract Treasury is ITreasury, ReentrancyGuard {
     if (inv.payoutAddress == address(0)) revert ZeroAddress();
     if (block.timestamp >= inv.expiresAt) revert InvoiceExpired(invoiceId, inv.expiresAt);
     if (!merchantRegistry.isActiveMerchant(inv.merchant)) revert MerchantNotActive(inv.merchant);
+    uint256 currentMerchantStatusNonce = merchantRegistry.merchantStatusNonce(inv.merchant);
+    if (currentMerchantStatusNonce != inv.merchantStatusNonce) {
+      revert InvalidMerchantStatusNonce(inv.merchantStatusNonce, currentMerchantStatusNonce);
+    }
 
     Vault storage vault = _requireVault(inv.vaultId);
     if (vault.connectedMerchant != inv.merchant) {

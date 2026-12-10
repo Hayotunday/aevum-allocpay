@@ -19,37 +19,106 @@ interface ITUSD8Fork is IERC20 {
 contract AevumTreasuryForkTest is Test, ITreasuryTypes {
   ITUSD8Fork constant TUSD8 = ITUSD8Fork(0x456569838f1d43009A91ebA4263147Afd7233483);
 
-  function test_realTusd8_autoPayAndUserPayWithPermit() public {
+  address private admin;
+  address private customer;
+  uint256 private customerKey;
+  address private merchant;
+  address private payout;
+  MerchantRegistry private registry;
+  TreasuryFactory private factory;
+  InvoiceManager private invoiceManager;
+  Treasury private treasury;
+
+  function setUp() public {
     assertEq(block.chainid, 44005, "run with --fork-url aevum");
+    admin = makeAddr("admin");
+    (customer, customerKey) = makeAddrAndKey("customer");
+    merchant = makeAddr("merchant");
+    payout = makeAddr("merchant-payout");
 
-    address admin = makeAddr("admin");
-    (address customer, uint256 customerKey) = makeAddrAndKey("customer");
-    address merchant = makeAddr("merchant");
-    address payout = makeAddr("merchant-payout");
-    deal(address(TUSD8), customer, 500e6);
-
-    MerchantRegistry registry = new MerchantRegistry(admin);
-    TreasuryFactory factory = new TreasuryFactory(TUSD8, registry);
-    InvoiceManager invoiceManager = new InvoiceManager(registry, factory);
+    registry = new MerchantRegistry(admin);
+    factory = new TreasuryFactory(TUSD8, registry);
+    invoiceManager = new InvoiceManager(registry, factory);
     factory.setInvoiceManager(address(invoiceManager));
 
     vm.prank(customer);
-    Treasury treasury = Treasury(factory.createTreasury());
+    treasury = Treasury(factory.createTreasury());
+    deal(address(TUSD8), customer, 500e6);
+  }
 
-    // Deposit 300 tUSD8 via EIP-2612 permit on real tUSD8
+  function test_realTusd8_autoPayWithPermit() public {
+    uint256 vaultId = _depositAndCreateVault();
+    _registerAndConnect(vaultId);
+
+    vm.prank(merchant);
+    uint256 invoiceId = invoiceManager.createInvoice(
+      address(treasury), vaultId, 75e6, keccak256("AEVUM-INV-1"), keccak256("meta"), block.timestamp + 1 days
+    );
+    assertEq(uint8(invoiceManager.getInvoice(invoiceId).status), uint8(InvoiceStatus.PAID));
+    assertEq(TUSD8.balanceOf(payout), 75e6);
+  }
+
+  function test_realTusd8_policyFailureLeavesInvoicePending() public {
+    uint256 vaultId = _depositAndCreateVault();
+    _registerAndConnect(vaultId);
+
+    vm.prank(merchant);
+    invoiceManager.createInvoice(
+      address(treasury), vaultId, 75e6, keccak256("AEVUM-INV-1"), keccak256("meta"), block.timestamp + 1 days
+    );
+    vm.prank(merchant);
+    uint256 invoiceId = invoiceManager.createInvoice(
+      address(treasury), vaultId, 90e6, keccak256("AEVUM-INV-2"), keccak256("meta"), block.timestamp + 2 days
+    );
+    assertEq(uint8(invoiceManager.getInvoice(invoiceId).status), uint8(InvoiceStatus.PENDING));
+    assertEq(invoiceManager.getInvoice(invoiceId).lastFailureReason, bytes32("EXCEEDS_PERIOD_LIMIT"));
+  }
+
+  function test_realTusd8_35AutoPayBatchGasBenchmark() public {
+    uint256 vaultId = _depositAndCreateVault();
+    _registerAndConnect(vaultId);
+
+    BatchInvoiceTarget[] memory targets = new BatchInvoiceTarget[](35);
+    for (uint256 i; i < targets.length; ++i) {
+      targets[i] = BatchInvoiceTarget({
+        treasury: address(treasury),
+        vaultId: vaultId,
+        amount: 1e6,
+        merchantReference: bytes32(i + 1)
+      });
+    }
+
+    uint256 gasBefore = gasleft();
+    vm.prank(merchant);
+    uint256[] memory ids = invoiceManager.createInvoicesBatch(
+      targets, keccak256("aevum-max-batch"), block.timestamp + 1 days
+    );
+    emit log_named_uint("Aevum fork 35-recipient Auto-pay batch gas", gasBefore - gasleft());
+
+    assertEq(ids.length, 35);
+    for (uint256 i; i < ids.length; ++i) {
+      assertTrue(ids[i] != 0);
+      assertEq(uint8(invoiceManager.getInvoice(ids[i]).status), uint8(InvoiceStatus.PAID));
+    }
+    assertEq(TUSD8.balanceOf(payout), 35e6);
+  }
+
+  function _depositAndCreateVault() private returns (uint256 vaultId) {
     uint256 deadline = block.timestamp + 1 hours;
-    Signing.Permit memory p = Signing.Permit({
+    Signing.Permit memory permitData = Signing.Permit({
       owner: customer,
       spender: address(treasury),
       value: 300e6,
       nonce: TUSD8.nonces(customer),
       deadline: deadline
     });
-    (uint8 v, bytes32 r, bytes32 s) = Signing.signPermit(vm, customerKey, TUSD8.DOMAIN_SEPARATOR(), p);
+    (uint8 v, bytes32 r, bytes32 s) = Signing.signPermit(
+      vm, customerKey, TUSD8.DOMAIN_SEPARATOR(), permitData
+    );
 
     vm.startPrank(customer);
     treasury.depositWithPermit(300e6, deadline, v, r, s);
-    uint256 vId = treasury.createVault(
+    vaultId = treasury.createVault(
       "Electricity",
       200e6,
       VaultPolicy({
@@ -61,29 +130,14 @@ contract AevumTreasuryForkTest is Test, ITreasuryTypes {
       })
     );
     vm.stopPrank();
+  }
 
+  function _registerAndConnect(uint256 vaultId) private {
     vm.prank(merchant);
     registry.registerMerchant(keccak256("elec-meta"), payout);
     vm.prank(admin);
     registry.approveMerchant(merchant);
-
     vm.prank(customer);
-    treasury.connectMerchant(vId, merchant, PaymentMode.AUTO_PAY);
-
-    // Auto-pay invoice of 75 tUSD8 settles immediately
-    vm.prank(merchant);
-    uint256 inv1 = invoiceManager.createInvoice(
-      address(treasury), vId, 75e6, keccak256("AEVUM-INV-1"), keccak256("meta"), block.timestamp + 1 days
-    );
-    assertEq(uint8(invoiceManager.getInvoice(inv1).status), uint8(InvoiceStatus.PAID));
-    assertEq(TUSD8.balanceOf(payout), 75e6);
-
-    // Second invoice of 90 exceeds 150 daily limit -> stays PENDING
-    vm.prank(merchant);
-    uint256 inv2 = invoiceManager.createInvoice(
-      address(treasury), vId, 90e6, keccak256("AEVUM-INV-2"), keccak256("meta"), block.timestamp + 2 days
-    );
-    assertEq(uint8(invoiceManager.getInvoice(inv2).status), uint8(InvoiceStatus.PENDING));
-    assertEq(invoiceManager.getInvoice(inv2).lastFailureReason, bytes32("EXCEEDS_PERIOD_LIMIT"));
+    treasury.connectMerchant(vaultId, merchant, PaymentMode.AUTO_PAY);
   }
 }

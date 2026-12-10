@@ -21,8 +21,9 @@ AllocPay puts budget and payment rules in contracts. A customer can allocate fun
 - **Spending policies:** Set a per-transaction limit, a period limit and duration, an expiry, pause state, and optional recipient allowlist.
 - **Merchant directory:** Merchants register an address and payout wallet. The MerchantRegistry owner approves and can deactivate or reject merchants.
 - **Merchant-vault connection:** A customer explicitly connects one approved merchant to a vault and chooses `AUTO_PAY` or `USER_PAY`.
-- **On-chain invoices:** Merchants issue invoices to connected vaults. Auto-pay attempts settlement as part of invoice creation; User-pay leaves the invoice pending for customer approval. Both use the same vault spending rules.
-- **Batch invoices:** Merchants can issue up to 35 invoices in one transaction. Recognized recipient-level validation failures are skipped and emitted as `BatchInvoiceSkipped`; valid recipients can continue. Unexpected failures can still revert the transaction.
+- **On-chain invoices:** Merchants issue invoices to connected vaults. Auto-pay attempts settlement as part of invoice creation; if a recognized spending policy blocks payment, the invoice stays pending and the customer can fix the issue and retry it from **Customer invoices**. User-pay invoices stay pending for customer approval. Both use the same vault spending rules.
+- **Invoice authorization changes:** Invoices snapshot the merchant status and vault connection versions. If either authorization changes, the pending invoice cannot be paid, even if the merchant or connection is later restored. A customer can invalidate that stale invoice and ask the merchant to issue a replacement.
+- **Batch invoices:** Merchants can issue up to 35 invoices in one transaction. Recognized recipient-level validation failures are skipped and emitted as `BatchInvoiceSkipped`; valid recipients can continue. Expected Auto-pay policy failures create pending invoices. An unrecognized/unexpected item failure, invalid merchant sender, or invalid batch expiry can still revert the whole transaction.
 - **Delegated spending:** A customer can grant a wallet a vault-scoped maximum total spend and expiry, then revoke that permission. Delegates can discover their grants and submit direct payments; vault policies and recipient rules still apply.
 - **Merchant admin handoff:** MerchantRegistry ownership uses OpenZeppelin `Ownable2Step`; the nominated administrator must accept the transfer.
 - **Auditable outcomes:** Invoice and payment state is stored on-chain and can be inspected in the app and Aevum Explorer.
@@ -53,11 +54,17 @@ sequenceDiagram
         Treasury->>Token: Transfer tUSD8 to snapshotted payout wallet
     else USER_PAY or Auto-pay policy fails
         IM-->>Customer: Invoice remains pending with outcome recorded
-        Customer->>IM: Approve pending invoice
+        alt USER_PAY
+            Customer->>IM: Approve pending invoice
+        else AUTO_PAY policy issue fixed
+            Customer->>IM: Retry payment
+        end
         IM->>Treasury: Revalidate and execute payment
         Treasury->>Token: Transfer tUSD8 to snapshotted payout wallet
     end
 ```
+
+If merchant or vault authorization changed, the customer cannot retry the old invoice. They can invalidate it on the invoice page and request a replacement invoice.
 
 The frontend helps users discover and review actions. It is not the payment authority: the contracts validate merchant status, invoice state, vault connection, payment mode, expiration, permissions, and spending policies before settlement.
 
@@ -68,7 +75,7 @@ The frontend helps users discover and review actions. It is not the payment auth
 | `TreasuryFactory` | Creates one Treasury per owner and records all Treasuries. Locks its InvoiceManager reference during deployment. |
 | `Treasury` | Holds tUSD8, accounts for unallocated and vault balances, enforces spending rules, and performs token transfers. |
 | `MerchantRegistry` | Records merchant wallets, payout addresses, profile hashes, approval state, and transferable admin ownership. |
-| `InvoiceManager` | Creates and validates invoices, coordinates Auto-pay and User-pay settlement, and handles cancellation, rejection, expiry, and batch skips. |
+| `InvoiceManager` | Creates and validates invoices, coordinates Auto-pay and User-pay settlement, and handles retry, cancellation, rejection, expiry, stale-invoice invalidation, and batch skips. |
 | Next.js app | Wallet-connected customer and merchant interfaces. Reads and submits transactions through wagmi/viem. |
 | `@aevum-kit/aevum` | Shared chain configuration, contract ABIs, and Aevum helpers used by the app and examples. |
 | Supabase (optional) | Stores shared merchant profile content. The on-chain metadata hash is checked before content is published or displayed. |
@@ -295,7 +302,7 @@ Known scope limits:
 - Vaults are internal budget accounts, not independently deployed wallets or contracts.
 - Invoice descriptions are represented on-chain by a metadata hash; the current rich description cache is browser-local, so it is not a shared invoice document store across devices.
 - The AI agent feature is disabled by default and is outside the MVP.
-- Batch size is capped at 35 for the MVP. Measure worst-case gas on Aevum before increasing or relying on this for production-scale billing.
+- Batch size is capped at 35 for the MVP. A 35-item successful Auto-pay scenario measured 15,024,749 gas on a local Aevum fork; that benchmark reuses one Treasury and vault, so benchmark batches across distinct customer Treasuries before relying on the cap for production-scale billing.
 - Shared merchant profile names need Supabase configuration; payment authorization does not.
 - Contract verification and public deployment status depend on the deployment used for the demo. Add real addresses and links above before claiming they are live.
 

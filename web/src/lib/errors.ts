@@ -81,6 +81,12 @@ export function explain(error: unknown): string {
           return "No merchant is connected to this vault.";
         case "InvalidConnectionNonce":
           return "InvalidConnectionNonce: merchant connection or mode changed since this invoice was issued.";
+        case "InvalidMerchantStatusNonce":
+          return "The merchant's approval status changed after this invoice was issued.";
+        case "InvoiceAuthorizationChanged":
+          return "This invoice's merchant or vault authorization changed. Refresh it and invalidate the stale invoice.";
+        case "InvoiceAuthorizationStillValid":
+          return "This invoice is still authorized and does not need to be invalidated.";
         case "DuplicateMerchantReference":
           return "DuplicateMerchantReference: this invoice reference was already used.";
         case "InvoiceHasExpired":

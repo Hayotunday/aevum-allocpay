@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {InvoiceManager} from "src/InvoiceManager.sol";
 import {MerchantRegistry} from "src/MerchantRegistry.sol";
@@ -363,7 +364,7 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
     // Reconnecting does not restore old invoice nonce
     treasury.connectMerchant(vId, electricMerchant, PaymentMode.USER_PAY);
 
-    vm.expectRevert(abi.encodeWithSelector(Treasury.InvalidConnectionNonce.selector, 3, 1));
+    vm.expectRevert(abi.encodeWithSelector(InvoiceManager.InvoiceAuthorizationChanged.selector, staleInv));
     invoiceManager.payInvoice(staleInv);
 
     // Changing payment mode also invalidates invoices from previous nonce
@@ -375,7 +376,7 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
 
     vm.startPrank(customer);
     treasury.updatePaymentMode(vId, PaymentMode.AUTO_PAY);
-    vm.expectRevert(abi.encodeWithSelector(Treasury.InvalidConnectionNonce.selector, 4, 3));
+    vm.expectRevert(abi.encodeWithSelector(InvoiceManager.InvoiceAuthorizationChanged.selector, modeInv));
     invoiceManager.payInvoice(modeInv);
     vm.stopPrank();
   }
@@ -395,27 +396,41 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
     uint256 inv1 =
       invoiceManager.createInvoice(address(treasury), vId, 40e6, keccak256("SNAP-1"), keccak256("m"), exp);
 
+    vm.expectRevert(
+      abi.encodeWithSelector(InvoiceManager.InvoiceAuthorizationStillValid.selector, inv1)
+    );
+    invoiceManager.invalidateInvoice(inv1);
+
     // Merchant updates payout address -> inv1 still pays snapshotted shopPayout!
     address newPayout = makeAddr("new-shop-payout");
     vm.prank(shopMerchant);
     registry.updateMerchant(keccak256("shop-meta-2"), newPayout);
 
-    // Deactivation blocks settlement while inactive
+    // Deactivation permanently invalidates outstanding invoices, even after reactivation.
     vm.prank(shopMerchant);
     registry.deactivateMerchant();
+    assertTrue(invoiceManager.isInvoiceAuthorizationStale(inv1));
 
     vm.prank(customer);
-    vm.expectRevert(abi.encodeWithSelector(Treasury.MerchantNotActive.selector, shopMerchant));
+    vm.expectRevert(abi.encodeWithSelector(InvoiceManager.InvoiceAuthorizationChanged.selector, inv1));
     invoiceManager.payInvoice(inv1);
 
-    // Reactivate -> settles to snapshotted shopPayout (NOT newPayout!)
+    // Reactivation permits new invoices, but does not revive the old authorization snapshot.
     vm.prank(shopMerchant);
     registry.reactivateMerchant();
 
+    assertTrue(invoiceManager.isInvoiceAuthorizationStale(inv1));
+    invoiceManager.invalidateInvoice(inv1);
+    assertEq(uint8(invoiceManager.getInvoice(inv1).status), uint8(InvoiceStatus.INVALIDATED));
+
+    vm.prank(shopMerchant);
+    uint256 inv2 = invoiceManager.createInvoice(
+      address(treasury), vId, 40e6, keccak256("SNAP-2"), keccak256("m"), exp
+    );
     vm.prank(customer);
-    invoiceManager.payInvoice(inv1);
-    assertEq(token.balanceOf(shopPayout), 40e6);
-    assertEq(token.balanceOf(newPayout), 0);
+    invoiceManager.payInvoice(inv2);
+    assertEq(token.balanceOf(shopPayout), 0);
+    assertEq(token.balanceOf(newPayout), 40e6);
 
     // Duplicate reference blocked
     vm.prank(shopMerchant);
@@ -452,6 +467,32 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
     vm.prank(stranger);
     vm.expectRevert(abi.encodeWithSelector(Treasury.OnlyInvoiceManager.selector, stranger));
     treasury.executeInvoicePayment(inv1);
+  }
+
+  function test_unknownAutoPayFailureBubblesAndRollsBackInvoiceCreation() public {
+    _deposit(100e6);
+    vm.startPrank(customer);
+    uint256 vaultId = treasury.createVault("Failure", 100e6, _defaultPolicy(0, 0, 0));
+    treasury.connectMerchant(vaultId, electricMerchant, PaymentMode.AUTO_PAY);
+    vm.stopPrank();
+
+    bytes memory unexpectedFailure = bytes("unclassified token failure");
+    vm.mockCallRevert(
+      address(token),
+      abi.encodeWithSelector(IERC20.transfer.selector, electricPayout, 10e6),
+      unexpectedFailure
+    );
+
+    vm.prank(electricMerchant);
+    vm.expectRevert(unexpectedFailure);
+    invoiceManager.createInvoice(
+      address(treasury), vaultId, 10e6, keccak256("UNEXPECTED-FAILURE"), keccak256("m"), block.timestamp + 1 days
+    );
+
+    assertEq(invoiceManager.invoiceCount(), 0);
+    assertFalse(invoiceManager.usedMerchantReferences(electricMerchant, keccak256("UNEXPECTED-FAILURE")));
+    assertEq(treasury.getVault(vaultId).balance, 100e6);
+    assertEq(treasury.getVault(vaultId).totalSpent, 0);
   }
 
   function test_recipientAllowlistAppliesToDirectAndInvoicePayments() public {
@@ -638,6 +679,39 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
     );
   }
 
+  function test_createInvoicesBatch_35AutoPayRecipientsGasBenchmark() public {
+    _deposit(100e6);
+    vm.startPrank(customer);
+    uint256 vaultId = treasury.createVault("Batch benchmark", 100e6, _defaultPolicy(0, 0, 0));
+    treasury.connectMerchant(vaultId, electricMerchant, PaymentMode.AUTO_PAY);
+    vm.stopPrank();
+
+    BatchInvoiceTarget[] memory targets = new BatchInvoiceTarget[](35);
+    for (uint256 i; i < targets.length; ++i) {
+      targets[i] = BatchInvoiceTarget({
+        treasury: address(treasury),
+        vaultId: vaultId,
+        amount: 1e6,
+        merchantReference: bytes32(i + 1)
+      });
+    }
+
+    uint256 gasBefore = gasleft();
+    vm.prank(electricMerchant);
+    uint256[] memory ids = invoiceManager.createInvoicesBatch(
+      targets, keccak256("max-batch-benchmark"), block.timestamp + 1 days
+    );
+    uint256 batchGas = gasBefore - gasleft();
+    emit log_named_uint("35-recipient Auto-pay batch gas", batchGas);
+
+    assertEq(ids.length, 35);
+    for (uint256 i; i < ids.length; ++i) {
+      assertTrue(ids[i] != 0);
+      assertEq(uint8(invoiceManager.getInvoice(ids[i]).status), uint8(InvoiceStatus.PAID));
+    }
+    assertEq(token.balanceOf(electricPayout), 35e6);
+  }
+
   function test_merchantAdminTwoStepOwnershipTransfer() public {
     address nextAdmin = makeAddr("next-merchant-admin");
     vm.prank(merchantAdmin);
@@ -654,11 +728,16 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
     assertEq(registry.admin(), nextAdmin);
     assertEq(registry.pendingOwner(), address(0));
 
+    address pendingMerchant = makeAddr("merchant-awaiting-next-admin");
+    vm.prank(pendingMerchant);
+    registry.registerMerchant(keccak256("awaiting-review"), makeAddr("awaiting-payout"));
+
     vm.prank(merchantAdmin);
-    vm.expectRevert();
-    registry.approveMerchant(electricMerchant);
+    vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, merchantAdmin));
+    registry.approveMerchant(pendingMerchant);
     vm.prank(nextAdmin);
-    registry.approveMerchant(electricMerchant);
+    registry.approveMerchant(pendingMerchant);
+    assertTrue(registry.isActiveMerchant(pendingMerchant));
   }
 
   function test_merchantApprovalGatingWorkflow() public {
@@ -688,7 +767,7 @@ contract TreasuryAndInvoiceTest is Test, ITreasuryTypes {
 
     // Non-admin cannot approve or reject
     vm.prank(stranger);
-    vm.expectRevert(abi.encodeWithSelector(MerchantRegistry.UnauthorizedAdmin.selector, stranger));
+    vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, stranger));
     registry.approveMerchant(pendingMerchant);
 
     // Admin rejects first -> REJECTED

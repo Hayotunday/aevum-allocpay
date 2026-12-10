@@ -13,6 +13,7 @@ contracts/out/
 contracts/cache/
 # deployment logs (keep local runs out; `git add -f` the Aevum 44005 one if you want it in your repo)
 contracts/broadcast/
+!contracts/broadcast/Deploy.s.sol/44005/*
 
 .DS_Store
 

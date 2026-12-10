@@ -22,7 +22,7 @@ import { useTreasury } from "@/lib/useTreasury";
 
 type InvoiceRecord = ReturnType<typeof useTreasury>["invoices"][number];
 
-type InvoiceTab = "pending" | "paid" | "rejected" | "cancelled" | "expired";
+type InvoiceTab = "pending" | "paid" | "rejected" | "cancelled" | "expired" | "invalidated";
 
 function formatDateTime(sec: bigint): string {
   if (sec <= 0n) return "—";
@@ -54,6 +54,7 @@ export default function CustomerInvoicesPage() {
     const rejected: InvoiceRecord[] = [];
     const cancelled: InvoiceRecord[] = [];
     const expired: InvoiceRecord[] = [];
+    const invalidated: InvoiceRecord[] = [];
 
     for (const inv of data.invoices) {
       if (inv.status === 1 && inv.expiresAt > nowSec) pending.push(inv);
@@ -61,8 +62,9 @@ export default function CustomerInvoicesPage() {
       else if (inv.status === 5) rejected.push(inv);
       else if (inv.status === 4) cancelled.push(inv);
       else if (inv.status === 6 || (inv.status === 1 && inv.expiresAt <= nowSec)) expired.push(inv);
+      else if (inv.status === 7) invalidated.push(inv);
     }
-    return { pending, paid, rejected, cancelled, expired };
+    return { pending, paid, rejected, cancelled, expired, invalidated };
   }, [data.invoices, nowSec]);
 
   const list = categorized[tab];
@@ -140,8 +142,17 @@ export default function CustomerInvoicesPage() {
     },
   });
 
+  const staleAuthorizationRead = useReadContract({
+    address: data.invoiceManagerAddress,
+    abi: invoiceManagerAbi,
+    functionName: "isInvoiceAuthorizationStale",
+    args: selected ? [selected.id] : undefined,
+    chainId: net.chain.id,
+    query: { enabled: Boolean(data.invoiceManagerAddress && selected?.status === 1) },
+  });
+
   async function runInvoiceAction(
-    fn: "payInvoice" | "rejectInvoice" | "expireInvoice",
+    fn: "payInvoice" | "rejectInvoice" | "expireInvoice" | "invalidateInvoice",
     invoiceId: bigint,
   ) {
     if (!data.invoiceManagerAddress || !data.address || submitting.current) return;
@@ -167,7 +178,9 @@ export default function CustomerInvoicesPage() {
           ? `Invoice #${invoiceId} settled on-chain.`
           : fn === "rejectInvoice"
             ? `Invoice #${invoiceId} rejected.`
-            : `Invoice #${invoiceId} marked expired.`,
+            : fn === "expireInvoice"
+              ? `Invoice #${invoiceId} marked expired.`
+              : `Invoice #${invoiceId} invalidated because its authorization changed.`,
         { id: toastId },
       );
     } catch (err) {
@@ -302,6 +315,7 @@ export default function CustomerInvoicesPage() {
             ["rejected", `Rejected`, categorized.rejected.length],
             ["cancelled", `Cancelled`, categorized.cancelled.length],
             ["expired", `Expired`, categorized.expired.length],
+            ["invalidated", `Invalidated`, categorized.invalidated.length],
           ] as const
         ).map(([key, label, count]) => (
           <button
@@ -376,6 +390,8 @@ export default function CustomerInvoicesPage() {
                           <span className="ledger-pill red">Rejected</span>
                         ) : inv.status === 4 ? (
                           <span className="ledger-pill neutral">Cancelled</span>
+                        ) : inv.status === 7 ? (
+                          <span className="ledger-pill neutral">Invalidated</span>
                         ) : inv.status === 6 || inv.expiresAt <= nowSec ? (
                           <span className="ledger-pill neutral">Expired</span>
                         ) : failedAuto ? (
@@ -462,6 +478,20 @@ export default function CustomerInvoicesPage() {
                 </div>
               )}
 
+              {selected.status === 7 && (
+                <div className="notice warn">
+                  <strong>Invoice authorization changed</strong>
+                  <span>This invoice can no longer be paid. Ask the merchant to issue a new invoice.</span>
+                </div>
+              )}
+
+              {selected.status === 1 && staleAuthorizationRead.data === true && (
+                <div className="notice warn">
+                  <strong>Merchant or vault authorization changed</strong>
+                  <span>This invoice cannot be settled. Invalidate it on-chain, then ask the merchant to issue a replacement.</span>
+                </div>
+              )}
+
               {selected.status === 1 && selectedVault && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <strong style={{ fontSize: 13 }}>Treasury policy checks</strong>
@@ -477,7 +507,18 @@ export default function CustomerInvoicesPage() {
               )}
 
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, paddingTop: 4 }}>
-                {selected.status === 1 && selected.expiresAt > nowSec && (
+                {selected.status === 1 && staleAuthorizationRead.data === true && (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    disabled={busy !== null}
+                    onClick={() => void runInvoiceAction("invalidateInvoice", selected.id)}
+                  >
+                    {busy === `invalidateInvoice-${selected.id}` ? "Invalidating…" : "Invalidate stale invoice"}
+                  </button>
+                )}
+
+                {selected.status === 1 && staleAuthorizationRead.data !== true && selected.expiresAt > nowSec && (
                   <>
                     <button
                       type="button"
@@ -502,7 +543,7 @@ export default function CustomerInvoicesPage() {
                   </>
                 )}
 
-                {selected.status === 1 && selected.expiresAt <= nowSec && (
+                {selected.status === 1 && staleAuthorizationRead.data !== true && selected.expiresAt <= nowSec && (
                   <button
                     type="button"
                     className="btn secondary"

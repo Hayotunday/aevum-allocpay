@@ -10,4 +10,6 @@ interface IInvoiceManager is ITreasuryTypes {
     bytes32 metadataHash,
     uint256 expiresAt
   ) external returns (uint256[] memory invoiceIds);
+  function invalidateInvoice(uint256 invoiceId) external;
+  function isInvoiceAuthorizationStale(uint256 invoiceId) external view returns (bool);
 }

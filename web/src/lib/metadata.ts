@@ -140,6 +140,7 @@ export const INVOICE_STATUS_LABELS = [
   "Cancelled",
   "Rejected",
   "Expired",
+  "Invalidated",
 ] as const;
 
 export type InvoiceStatusLabel = (typeof INVOICE_STATUS_LABELS)[number];

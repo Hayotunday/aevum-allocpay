@@ -11,6 +11,7 @@ contract MerchantRegistry is IMerchantRegistry, Ownable2Step {
   uint256 public constant MAX_PAGE_SIZE = 50;
 
   mapping(address merchant => Merchant) private _merchants;
+  mapping(address merchant => uint256) public override merchantStatusNonce;
   address[] private _merchantAddresses;
 
   event MerchantRegistered(
@@ -89,6 +90,7 @@ contract MerchantRegistry is IMerchantRegistry, Ownable2Step {
     merchant.approvalStatus = MerchantApprovalStatus.APPROVED;
     merchant.reviewedAt = block.timestamp;
     merchant.active = true;
+    merchantStatusNonce[merchantAddr] += 1;
 
     emit MerchantApproved(merchantAddr, msg.sender, block.timestamp);
   }
@@ -100,6 +102,7 @@ contract MerchantRegistry is IMerchantRegistry, Ownable2Step {
     merchant.approvalStatus = MerchantApprovalStatus.REJECTED;
     merchant.reviewedAt = block.timestamp;
     merchant.active = false;
+    merchantStatusNonce[merchantAddr] += 1;
 
     emit MerchantRejected(merchantAddr, msg.sender, reason, block.timestamp);
   }
@@ -111,6 +114,7 @@ contract MerchantRegistry is IMerchantRegistry, Ownable2Step {
     }
     if (!merchant.active) revert MerchantAlreadyInactive(msg.sender);
     merchant.active = false;
+    merchantStatusNonce[msg.sender] += 1;
     emit MerchantDeactivated(msg.sender);
   }
 
@@ -121,6 +125,7 @@ contract MerchantRegistry is IMerchantRegistry, Ownable2Step {
     }
     if (merchant.active) revert MerchantAlreadyActive(msg.sender);
     merchant.active = true;
+    merchantStatusNonce[msg.sender] += 1;
     emit MerchantReactivated(msg.sender);
   }
 

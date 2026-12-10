@@ -8,4 +8,5 @@ interface IMerchantRegistry is ITreasuryTypes {
   function getMerchant(address merchant) external view returns (Merchant memory);
   function isActiveMerchant(address merchant) external view returns (bool);
   function isRegisteredMerchant(address merchant) external view returns (bool);
+  function merchantStatusNonce(address merchant) external view returns (uint256);
 }

@@ -842,6 +842,10 @@ export default function MerchantPortalPage() {
                                 <span className="ledger-pill neutral">
                                   Cancelled
                                 </span>
+                              ) : inv.status === 7 ? (
+                                <span className="ledger-pill neutral">
+                                  Invalidated
+                                </span>
                               ) : inv.status === 6 || expiredLocal ? (
                                 <span className="ledger-pill neutral">
                                   Expired

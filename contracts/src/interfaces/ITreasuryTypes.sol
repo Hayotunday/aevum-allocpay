@@ -14,7 +14,8 @@ interface ITreasuryTypes {
     PAID,
     CANCELLED,
     REJECTED,
-    EXPIRED
+    EXPIRED,
+    INVALIDATED
   }
 
   struct VaultPolicy {
@@ -78,6 +79,7 @@ interface ITreasuryTypes {
     uint256 expiresAt;
     uint256 paidAt;
     uint256 connectionNonce;
+    uint256 merchantStatusNonce;
     bytes32 merchantReference;
     bytes32 metadataHash;
     PaymentMode paymentMode;

@@ -32,6 +32,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
     address payoutAddress,
     PaymentMode paymentMode,
     uint256 connectionNonce,
+    uint256 merchantStatusNonce,
     uint256 expiresAt,
     bytes32 merchantReference,
     bytes32 metadataHash
@@ -53,6 +54,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
   event InvoiceCancelled(uint256 indexed invoiceId, address indexed merchant);
   event InvoiceRejected(uint256 indexed invoiceId, address indexed customer);
   event InvoiceExpired(uint256 indexed invoiceId);
+  event InvoiceInvalidated(uint256 indexed invoiceId, bytes32 reason);
   event BatchInvoicesCreated(address indexed merchant, uint256[] invoiceIds, bytes32 metadataHash);
   event BatchInvoiceSkipped(
     uint256 indexed targetIndex,
@@ -83,6 +85,8 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
   error UnauthorizedCustomer(uint256 invoiceId, address caller);
   error UnauthorizedBatchItemCaller(address caller);
   error UnexpectedBatchItemFailure(uint256 targetIndex, bytes32 reasonHash);
+  error InvoiceAuthorizationChanged(uint256 invoiceId);
+  error InvoiceAuthorizationStillValid(uint256 invoiceId);
 
   constructor(IMerchantRegistry merchantRegistry_, ITreasuryFactory treasuryFactory_) {
     if (address(merchantRegistry_) == address(0) || address(treasuryFactory_) == address(0)) {
@@ -229,6 +233,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
       expiresAt: expiresAt,
       paidAt: 0,
       connectionNonce: connectionNonce,
+      merchantStatusNonce: merchantRegistry.merchantStatusNonce(merchant),
       merchantReference: merchantReference,
       metadataHash: metadataHash,
       paymentMode: mode,
@@ -281,6 +286,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
       inv.payoutAddress,
       inv.paymentMode,
       inv.connectionNonce,
+      inv.merchantStatusNonce,
       inv.expiresAt,
       inv.merchantReference,
       inv.metadataHash
@@ -299,6 +305,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
       emit InvoicePaid(invoiceId, inv.merchant, inv.treasury, inv.vaultId, inv.payoutAddress, inv.amount);
     } catch (bytes memory reason) {
       bytes32 code = _classifyFailure(reason);
+      if (code == bytes32(0)) _revertBytes(reason);
       inv.status = InvoiceStatus.PENDING;
       inv.lastFailureReason = code;
       emit InvoicePaymentFailed(invoiceId, inv.treasury, inv.vaultId, code);
@@ -311,6 +318,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
     if (inv.status != InvoiceStatus.PENDING) revert InvalidInvoiceStatus(invoiceId, inv.status);
     if (msg.sender != ITreasury(inv.treasury).owner()) revert UnauthorizedCustomer(invoiceId, msg.sender);
     if (block.timestamp >= inv.expiresAt) revert InvoiceHasExpired(invoiceId, inv.expiresAt);
+    if (_isAuthorizationStale(inv)) revert InvoiceAuthorizationChanged(invoiceId);
 
     inv.status = InvoiceStatus.PROCESSING;
     emit InvoicePaymentAttempted(invoiceId, inv.treasury, inv.vaultId, inv.amount);
@@ -321,6 +329,21 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
     inv.paidAt = block.timestamp;
     inv.lastFailureReason = bytes32(0);
     emit InvoicePaid(invoiceId, inv.merchant, inv.treasury, inv.vaultId, inv.payoutAddress, inv.amount);
+  }
+
+  /// @notice Anyone may permanently invalidate a pending invoice after its merchant or vault
+  ///         authorization changes. This keeps stale invoices visible without allowing settlement.
+  function invalidateInvoice(uint256 invoiceId) external {
+    Invoice storage inv = _requireInvoice(invoiceId);
+    if (inv.status != InvoiceStatus.PENDING) revert InvalidInvoiceStatus(invoiceId, inv.status);
+    if (!_isAuthorizationStale(inv)) revert InvoiceAuthorizationStillValid(invoiceId);
+
+    inv.status = InvoiceStatus.INVALIDATED;
+    emit InvoiceInvalidated(invoiceId, _invalidationReason(inv));
+  }
+
+  function isInvoiceAuthorizationStale(uint256 invoiceId) external view returns (bool) {
+    return _isAuthorizationStale(_requireInvoice(invoiceId));
   }
 
   function cancelInvoice(uint256 invoiceId) external {
@@ -384,7 +407,7 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
   }
 
   function _classifyFailure(bytes memory reason) private pure returns (bytes32) {
-    if (reason.length < 4) return bytes32("SETTLEMENT_FAILED");
+    if (reason.length < 4) return bytes32(0);
     bytes4 selector;
     assembly {
       selector := mload(add(reason, 32))
@@ -398,6 +421,35 @@ contract InvoiceManager is IInvoiceManager, ReentrancyGuard {
     if (selector == Treasury.MerchantNotActive.selector) return bytes32("MERCHANT_NOT_ACTIVE");
     if (selector == Treasury.MerchantMismatch.selector) return bytes32("MERCHANT_DISCONNECTED");
     if (selector == Treasury.InvalidConnectionNonce.selector) return bytes32("STALE_CONNECTION_NONCE");
-    return bytes32("SETTLEMENT_FAILED");
+    if (selector == Treasury.InvalidMerchantStatusNonce.selector) return bytes32("STALE_MERCHANT_STATUS");
+    return bytes32(0);
+  }
+
+  function _isAuthorizationStale(Invoice memory inv) private view returns (bool) {
+    if (merchantRegistry.merchantStatusNonce(inv.merchant) != inv.merchantStatusNonce) return true;
+
+    (
+      bool exists,
+      ,
+      ,
+      address connectedMerchant,
+      PaymentMode currentMode,
+      uint256 currentConnectionNonce
+    ) = ITreasury(inv.treasury).getVaultForInvoice(inv.vaultId);
+    return !exists || connectedMerchant != inv.merchant || currentMode != inv.paymentMode
+      || currentConnectionNonce != inv.connectionNonce;
+  }
+
+  function _invalidationReason(Invoice memory inv) private view returns (bytes32) {
+    if (merchantRegistry.merchantStatusNonce(inv.merchant) != inv.merchantStatusNonce) {
+      return bytes32("MERCHANT_STATUS_CHANGED");
+    }
+    return bytes32("VAULT_CONNECTION_CHANGED");
+  }
+
+  function _revertBytes(bytes memory reason) private pure {
+    assembly ("memory-safe") {
+      revert(add(reason, 0x20), mload(reason))
+    }
   }
 }
