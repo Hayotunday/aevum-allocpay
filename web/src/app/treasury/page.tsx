@@ -643,8 +643,7 @@ export default function TreasuryOverviewPage() {
         <div className="notice warn" role="alert">
           <strong>Factory address not configured</strong>
           <span>
-            Set `NEXT_PUBLIC_AEVUM_TREASURY_FACTORY_ADDRESS` in your web
-            environment to continue.
+            Set `NEXT_PUBLIC_FACTORY_AEVUM` in your web environment to continue.
           </span>
         </div>
       </main>
@@ -1289,7 +1288,14 @@ export default function TreasuryOverviewPage() {
                       >
                         {ev.amountLabel} tUSD8
                       </div>
-                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6, justifyContent: "flex-end" }}>
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                          justifyContent: "flex-end",
+                        }}
+                      >
                         <a
                           href={`${(net.chain.blockExplorers?.default.url ?? "https://explorer-test.qday.info").replace(/\/$/, "")}/tx/${ev.txHash}`}
                           target="_blank"
@@ -1299,7 +1305,10 @@ export default function TreasuryOverviewPage() {
                         >
                           {shortAddr(ev.txHash)} ↗
                         </a>
-                        <CopyButton value={ev.txHash} label="transaction hash" />
+                        <CopyButton
+                          value={ev.txHash}
+                          label="transaction hash"
+                        />
                       </div>
                     </div>
                   </div>
@@ -1366,15 +1375,22 @@ export default function TreasuryOverviewPage() {
             >
               {depositMode === "permit" ? (
                 <>
-                  <strong style={{ color: "var(--text)" }}>Recommended · Faster &amp; less gas:</strong>{" "}
-                  Sign a free off-chain approval message (valid 15 min) and confirm 1 transaction to
-                  deposit directly via <code className="mono">depositWithPermit()</code>.
+                  <strong style={{ color: "var(--text)" }}>
+                    Recommended · Faster &amp; less gas:
+                  </strong>{" "}
+                  Sign a free off-chain approval message (valid 15 min) and
+                  confirm 1 transaction to deposit directly via{" "}
+                  <code className="mono">depositWithPermit()</code>.
                 </>
               ) : (
                 <>
-                  <strong style={{ color: "var(--text)" }}>2-step fallback:</strong>{" "}
-                  First sends an on-chain <code className="mono">tUSD8.approve()</code> transaction if
-                  allowance is low, then sends <code className="mono">Treasury.deposit()</code>. Use this if
+                  <strong style={{ color: "var(--text)" }}>
+                    2-step fallback:
+                  </strong>{" "}
+                  First sends an on-chain{" "}
+                  <code className="mono">tUSD8.approve()</code> transaction if
+                  allowance is low, then sends{" "}
+                  <code className="mono">Treasury.deposit()</code>. Use this if
                   your wallet blocks typed-data signatures.
                 </>
               )}
@@ -1473,10 +1489,23 @@ export default function TreasuryOverviewPage() {
               </div>
             </label>
 
-            <p style={{ fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-              <span>Withdrawals transfer unallocated tUSD8 to owner wallet</span>
+            <p
+              style={{
+                fontSize: 12,
+                color: "var(--text-muted)",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                Withdrawals transfer unallocated tUSD8 to owner wallet
+              </span>
               <code className="mono">{shortAddr(data.address ?? "")}</code>
-              {data.address && <CopyButton value={data.address} label="owner address" />}
+              {data.address && (
+                <CopyButton value={data.address} label="owner address" />
+              )}
             </p>
 
             <div

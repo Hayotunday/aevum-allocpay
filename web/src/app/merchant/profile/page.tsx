@@ -98,7 +98,9 @@ export default function MerchantProfilePage() {
       return;
     }
     if (name.trim().length > 80 || description.trim().length > 280) {
-      toast.error("Merchant name is limited to 80 characters and description to 280.");
+      toast.error(
+        "Merchant name is limited to 80 characters and description to 280.",
+      );
       return;
     }
     if (logoUrl.trim().length > 2048) {
@@ -251,9 +253,7 @@ export default function MerchantProfilePage() {
       {!registryReady ? (
         <div className="notice warn">
           <strong>MerchantRegistry address missing</strong>
-          <span>
-            Configure `NEXT_PUBLIC_AEVUM_MERCHANT_REGISTRY_ADDRESS` first.
-          </span>
+          <span>Configure `NEXT_PUBLIC_MERCHANT_REGISTRY_AEVUM` first.</span>
         </div>
       ) : (
         <div className="split-7-5">
@@ -285,8 +285,9 @@ export default function MerchantProfilePage() {
               <div className="notice warn">
                 <strong>Awaiting Admin Approval</strong>
                 <span>
-                  Your merchant application is saved on-chain. An admin must approve your address
-                  before customers can connect vaults or you can issue invoices.
+                  Your merchant application is saved on-chain. An admin must
+                  approve your address before customers can connect vaults or
+                  you can issue invoices.
                 </span>
               </div>
             )}
@@ -295,8 +296,8 @@ export default function MerchantProfilePage() {
               <div className="notice bad">
                 <strong>Application Rejected</strong>
                 <span>
-                  Update your merchant metadata or payout address and save below to resubmit for admin
-                  review.
+                  Update your merchant metadata or payout address and save below
+                  to resubmit for admin review.
                 </span>
               </div>
             )}
@@ -370,7 +371,9 @@ export default function MerchantProfilePage() {
           <aside className="ledger-card">
             <div className="ledger-card-head" style={{ alignItems: "center" }}>
               <h2>On-chain registry record</h2>
-              <span className={`ledger-pill ${approvalTone}`}>{approvalLabel}</span>
+              <span className={`ledger-pill ${approvalTone}`}>
+                {approvalLabel}
+              </span>
             </div>
 
             <div className="kv-ledger-rows">
@@ -441,7 +444,13 @@ export default function MerchantProfilePage() {
               </div>
               <div className="kv-ledger-row">
                 <span>Registry contract</span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
                   <a
                     href={`${(net.chain.blockExplorers?.default.url ?? "https://explorer-test.qday.info").replace(/\/$/, "")}/address/${net.merchantRegistry}`}
                     target="_blank"
@@ -451,7 +460,10 @@ export default function MerchantProfilePage() {
                   >
                     {shortAddr(net.merchantRegistry!)} ↗
                   </a>
-                  <CopyButton value={net.merchantRegistry!} label="MerchantRegistry address" />
+                  <CopyButton
+                    value={net.merchantRegistry!}
+                    label="MerchantRegistry address"
+                  />
                 </span>
               </div>
             </div>
