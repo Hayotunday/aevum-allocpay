@@ -1,8 +1,21 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAccount, useSwitchChain } from "wagmi";
-import { defaultNetwork, networkByChainId, networkByKey, type Network, type NetworkKey } from "./env";
+import {
+  defaultNetwork,
+  networkByChainId,
+  networkByKey,
+  type Network,
+  type NetworkKey,
+} from "./env";
 import { explain } from "./errors";
 
 const STORAGE_KEY = "aevum-kit:network";
@@ -86,7 +99,11 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
 
   const net = networkByKey(key) ?? defaultNetwork;
   return (
-    <NetworkContext.Provider value={{ net, select: (k) => void select(k), switchingTo, switchError }}>{children}</NetworkContext.Provider>
+    <NetworkContext.Provider
+      value={{ net, select: (k) => void select(k), switchingTo, switchError }}
+    >
+      {children}
+    </NetworkContext.Provider>
   );
 }
 

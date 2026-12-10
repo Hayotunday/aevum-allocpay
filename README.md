@@ -1,309 +1,319 @@
-# Aevum Starter Kit
+# AllocPay
 
-Everything you need to build and demo a stablecoin app on **QDay Aevum testnet** (chain `44005`):
+**Programmable stablecoin treasury and merchant invoice payments on QDay Aevum.**
 
-- **Contracts (Foundry):** `Checkout.sol`, a minimal pay-per-order contract with two payment modes, plus tests that run against the real tUSD8 on a local fork.
-- **Web app (Next.js):** a setup checker, a checkout with standard and gasless payments, on-chain receipts and an activity feed. Connect with MetaMask, Rabby, any browser wallet, or WalletConnect.
-- **TypeScript examples:** sign and relay a gasless payment, read events past the 1,000-block log limit, and check a wallet's setup.
-- **`@aevum-kit/aevum`:** chain config, ABIs and helpers shared by all of the above. Import it in your own code.
+AllocPay lets a customer keep tUSD8 in one on-chain Treasury, divide it into purpose-specific spending vaults, and set the rules each vault must follow. Customers can connect an approved merchant for invoice payments or authorize a delegate wallet for limited direct spending.
 
-Fork it, rename `Checkout` into whatever you're building (an invoice, a ticket, payroll, a pledge), and keep the plumbing.
+> **Set the rules once. Pay merchants with confidence.**
 
-> **Judging counts activity on Aevum.** Contracts, payments and transfers must happen on Aevum testnet. Settling only on another chain (for example x402 on Base) doesn't count.
+AllocPay is being built for the **Aevum Builder Challenge #1**. All demo settlement should use tUSD8 on QDay Aevum Testnet. The repository includes a local Aevum fork workflow so the full app can also be developed and demonstrated without sending transactions to the public testnet.
 
----
+## The problem
 
-## Contents
+Stablecoin payments are easy to send, but teams need a way to separate budgets and limit who can spend them. A single wallet balance does not distinguish a software subscription from a contractor payment, and giving someone access to that wallet can grant more authority than they need.
 
-- [Quickstart (5 minutes, no funds needed)](#quickstart-5-minutes-no-funds-needed)
-- [Network details](#network-details)
-- [Get test tokens](#get-test-tokens)
-- [Deploy to Aevum testnet](#deploy-to-aevum-testnet)
-- [Deploy the web app to Vercel](#deploy-the-web-app-to-vercel)
-- [How the checkout works](#how-the-checkout-works)
-- [Things that differ from Ethereum](#things-that-differ-from-ethereum)
-- [Project layout](#project-layout)
-- [Commands](#commands)
-- [Submitting your project](#submitting-your-project)
-- [FAQ](#faq)
+AllocPay puts budget and payment rules in contracts. A customer can allocate funds to named vaults, restrict spending, connect a merchant, choose how invoices are paid, and grant a delegate a capped and revocable permission. The contract checks the rules when funds move.
 
----
+## What it does
 
-## Quickstart (5 minutes, no funds needed)
+- **Treasury:** Each wallet can create one Treasury contract. The Treasury holds the owner's actual tUSD8.
+- **Spending vaults:** Named, internal budget accounts divide Treasury funds by purpose. Vaults are accounting records inside the Treasury, not separate token-holding contracts.
+- **Spending policies:** Set a per-transaction limit, a period limit and duration, an expiry, pause state, and optional recipient allowlist.
+- **Merchant directory:** Merchants register an address and payout wallet. The MerchantRegistry owner approves and can deactivate or reject merchants.
+- **Merchant-vault connection:** A customer explicitly connects one approved merchant to a vault and chooses `AUTO_PAY` or `USER_PAY`.
+- **On-chain invoices:** Merchants issue invoices to connected vaults. Auto-pay attempts settlement as part of invoice creation; User-pay leaves the invoice pending for customer approval. Both use the same vault spending rules.
+- **Batch invoices:** Merchants can issue up to 35 invoices in one transaction. Recognized recipient-level validation failures are skipped and emitted as `BatchInvoiceSkipped`; valid recipients can continue. Unexpected failures can still revert the transaction.
+- **Delegated spending:** A customer can grant a wallet a vault-scoped maximum total spend and expiry, then revoke that permission. Delegates can discover their grants and submit direct payments; vault policies and recipient rules still apply.
+- **Merchant admin handoff:** MerchantRegistry ownership uses OpenZeppelin `Ownable2Step`; the nominated administrator must accept the transfer.
+- **Auditable outcomes:** Invoice and payment state is stored on-chain and can be inspected in the app and Aevum Explorer.
 
-You need [Node 22+](https://nodejs.org), [pnpm](https://pnpm.io/installation) and [Foundry](https://book.getfoundry.sh/getting-started/installation) (`foundryup`).
+### Subscription-related use
 
-```bash
-git clone --recursive https://github.com/qday-io/aevum-starter-kit.git
-cd aevum-starter-kit
-make install          # Solidity libs + JS packages
-make check            # build, Shanghai opcode check, unit tests, fork tests
+AllocPay can be used to manage payments for subscription-type services such as SaaS, internet, or utilities: a customer can connect a service provider to a vault and the merchant can issue an invoice for each billing cycle. **Invoice generation is not scheduled or automatic.** Auto-pay means an invoice can settle under the customer's existing on-chain authorization when the merchant issues it; it does not create the next month's invoice by itself.
+
+## How a payment works
+
+```mermaid
+sequenceDiagram
+    actor Customer
+    actor Merchant
+    participant Registry as MerchantRegistry
+    participant IM as InvoiceManager
+    participant Treasury
+    participant Token as tUSD8
+
+    Merchant->>Registry: Register profile and payout wallet
+    Customer->>Treasury: Create vault, allocate budget, set limits
+    Customer->>Treasury: Connect approved merchant and choose payment mode
+    Merchant->>IM: Create invoice for connected vault
+    IM->>Registry: Check merchant is active and read payout wallet
+    IM->>Treasury: Validate connection and invoice policy
+    alt AUTO_PAY and all rules pass
+        IM->>Treasury: Execute invoice payment
+        Treasury->>Token: Transfer tUSD8 to snapshotted payout wallet
+    else USER_PAY or Auto-pay policy fails
+        IM-->>Customer: Invoice remains pending with outcome recorded
+        Customer->>IM: Approve pending invoice
+        IM->>Treasury: Revalidate and execute payment
+        Treasury->>Token: Transfer tUSD8 to snapshotted payout wallet
+    end
 ```
 
-Run the whole app against a **local copy of Aevum**, with the real tUSD8 and free test balances:
+The frontend helps users discover and review actions. It is not the payment authority: the contracts validate merchant status, invoice state, vault connection, payment mode, expiration, permissions, and spending policies before settlement.
+
+## Architecture
+
+| Component | Responsibility |
+| --- | --- |
+| `TreasuryFactory` | Creates one Treasury per owner and records all Treasuries. Locks its InvoiceManager reference during deployment. |
+| `Treasury` | Holds tUSD8, accounts for unallocated and vault balances, enforces spending rules, and performs token transfers. |
+| `MerchantRegistry` | Records merchant wallets, payout addresses, profile hashes, approval state, and transferable admin ownership. |
+| `InvoiceManager` | Creates and validates invoices, coordinates Auto-pay and User-pay settlement, and handles cancellation, rejection, expiry, and batch skips. |
+| Next.js app | Wallet-connected customer and merchant interfaces. Reads and submits transactions through wagmi/viem. |
+| `@aevum-kit/aevum` | Shared chain configuration, contract ABIs, and Aevum helpers used by the app and examples. |
+| Supabase (optional) | Stores shared merchant profile content. The on-chain metadata hash is checked before content is published or displayed. |
+
+### Trust and accounting model
+
+- The Treasury is the source of truth for balances, vault permissions, and tUSD8 transfers.
+- The InvoiceManager is the source of truth for invoice state and settlement coordination.
+- The MerchantRegistry is the source of truth for merchant registration, payout wallet, and approval status.
+- Off-chain merchant descriptions are presentation data committed by a hash; they cannot authorize a payment.
+- Vaults are logical accounts. The Treasury holds the tokens, and internal accounting tracks the unallocated balance and each vault allocation.
+- Existing deployed contracts are not upgradeable. A new factory deployment creates a new Treasury namespace; it does not discover Treasuries created by an older factory.
+
+## Application pages
+
+| Route | Purpose |
+| --- | --- |
+| `/` | Product overview and setup status |
+| `/treasury` | Initialize and manage a Treasury, deposit or withdraw unallocated tUSD8, and review overview information |
+| `/accounts` | Create vaults, allocate funds, manage policies and recipient rules |
+| `/merchants` | Connect merchants, select invoice payment mode, manage delegates, and make delegated payments |
+| `/invoices` | Review and settle customer invoices |
+| `/merchant` | Merchant portal for connected customers, invoice issuance, and invoice history |
+| `/merchant/profile` | Register or update the connected merchant profile and payout wallet |
+| `/merchant/admin` | Review merchant applications (MerchantRegistry owner only) |
+| `/merchant/admin/transfer` | Nominate, cancel, or accept a two-step MerchantRegistry admin transfer |
+| `/activity` | Browse on-chain activity from the configured deployment block |
+| `/receipts/[orderId]` | Legacy receipt route; current invoice history is in the invoice pages |
+
+## Technology
+
+- Solidity `0.8.24`, Foundry, OpenZeppelin Contracts `5.1.0`
+- Shanghai EVM target and QDay Aevum Testnet
+- Next.js `16`, React `19`, TypeScript, wagmi, viem, RainbowKit, TanStack Query
+- tUSD8 ERC-20 with 6 decimals on Aevum Testnet
+- Supabase for optional shared merchant profile metadata
+
+## Run locally
+
+### Requirements
+
+- Node.js 22 or later
+- pnpm (version specified by the root `package.json`)
+- Foundry (`forge`, `cast`, and `anvil`)
+- Git with submodule support
+
+Install workspace packages and Solidity dependencies:
 
 ```bash
-# terminal 1: local copy of Aevum testnet on 127.0.0.1:8555 (chain 440050)
+git submodule update --init --recursive
+pnpm install
+```
+
+### Local Aevum fork (real testnet state, local-only transactions)
+
+This starts a local fork of Aevum using chain ID `440050`. Transactions stay on your machine; the fork is not the public testnet.
+
+```bash
+# Terminal 1: start the fork
 make fork
 
-# terminal 2: deploy Checkout and give yourself test money
-make deploy-fork                      # prints the Checkout address
-make deal TO=<your wallet address>    # 100 tUSD8 + 10 tQDAY, on the fork only
-
-cp web/.env.example web/.env.local
-#   NEXT_PUBLIC_NETWORKS=fork,aevum
-#   NEXT_PUBLIC_CHECKOUT_FORK=<address from deploy-fork>
-#   RELAYER_PRIVATE_KEY=<a test key, see below>   (optional: enables gasless mode)
-make dev                              # http://localhost:3000
+# Terminal 2: deploy the contracts to the local fork
+make deploy-fork ADMIN=0xYourMerchantAdminWallet
 ```
 
-Use the **Local fork / Aevum testnet** switcher in the app's header. The first time you pick the fork, your wallet offers to add "Aevum fork (local)" as a new network; after that, switching is one click and your real testnet network stays untouched.
+Copy `web/.env.example` to `web/.env.local`, then set the factory, registry, and InvoiceManager addresses printed by deployment:
 
-**Why the fork has its own chain ID (440050):** it copies Aevum's state (accounts, balances, tUSD8) but anything you sign there, such as an EIP-3009 authorization or a permit, can't be replayed on the real testnet, and wallets never mix the two up. `make deploy-fork` also deploys from a random address nobody has the key to, so its contract addresses can't be claimed on the real testnet.
+```dotenv
+NEXT_PUBLIC_NETWORKS=fork
+NEXT_PUBLIC_FACTORY_FORK=0x...
+NEXT_PUBLIC_MERCHANT_REGISTRY_FORK=0x...
+NEXT_PUBLIC_INVOICE_MANAGER_FORK=0x...
+```
 
-For a local relayer, any of anvil's [default test accounts](https://book.getfoundry.sh/anvil/#getting-started) works. Those keys are public, so the relayer refuses them on any chain but `make fork` and `make anvil`. When you add `aevum`, put a fresh test wallet's key in `RELAYER_PRIVATE_KEY` instead.
+Fund a wallet on the fork and start the app:
 
-Want an empty chain instead of a fork? `make anvil` + `make deploy-local` deploys a `MockUSD8` (same decimals, EIP-712 domain and EIP-3009 functions as tUSD8) that anyone can mint with `make mint`.
+```bash
+make deal TO=0xYourWalletAddress
+make dev
+```
 
----
+Open `http://localhost:3000`, connect the wallet, and select the local fork if it is not already selected. The `make deal` command only works against the local fork and gives test tUSD8 and tQDAY.
 
-## Network details
+### Empty local Anvil chain
 
-| | |
-|---|---|
+For a clean local chain with a mintable mock token:
+
+```bash
+# Terminal 1
+make anvil
+
+# Terminal 2
+make deploy-local
+```
+
+Set `NEXT_PUBLIC_NETWORKS=local` and `NEXT_PUBLIC_FACTORY_LOCAL`, `NEXT_PUBLIC_MERCHANT_REGISTRY_LOCAL`, and `NEXT_PUBLIC_INVOICE_MANAGER_LOCAL` to the deployment output. Then run `make dev`. Use `make mint TO=0xYourWalletAddress FACTORY=0xYourFactoryAddress` to mint local MockUSD8.
+
+### App with no local setup
+
+To run the frontend against a configured testnet deployment, copy `web/.env.example` to `web/.env.local`, configure the Aevum contract addresses, then run:
+
+```bash
+make dev
+```
+
+## Aevum Testnet
+
+| Setting | Value |
+| --- | --- |
 | Network | QDay Aevum Testnet |
-| Chain ID | `44005` |
-| RPC | `https://rpc-test.qday.info` (HTTPS only, no WebSocket) |
-| Explorer | https://explorer-test.qday.info |
-| Gas token | tQDAY (18 decimals) |
-| Gas price | about 1 gwei. 1 tQDAY covers hundreds of contract calls. |
-| EVM version | **Shanghai** |
-| tUSD8 | [`0x456569838f1d43009A91ebA4263147Afd7233483`](https://explorer-test.qday.info/address/0x456569838f1d43009A91ebA4263147Afd7233483), 6 decimals, USDC-style (EIP-2612 `permit`, EIP-3009 signed transfers), EIP-712 domain `name: "tUSD8"`, `version: "2"` |
-| Multicall3 | `0xcA11bde05977b3631167028862bE2a173976CA11` |
+| Chain ID | `44005` (`0xABE5`) |
+| RPC | `https://rpc-test.qday.info` |
+| Explorer | [explorer-test.qday.info](https://explorer-test.qday.info) |
+| Native gas token | tQDAY |
+| tUSD8 | [`0x456569838f1d43009A91ebA4263147Afd7233483`](https://explorer-test.qday.info/address/0x456569838f1d43009A91ebA4263147Afd7233483) |
+| tUSD8 decimals | 6 |
+| EVM target | Shanghai |
 
-All of this is in [`packages/aevum/src/chain.ts`](packages/aevum/src/chain.ts) and [`contracts.ts`](packages/aevum/src/contracts.ts).
+Get test tokens from the [QDay faucet](https://faucet.qday.info/en). All amounts in the app use integer base-unit arithmetic; tUSD8 display values use six decimals.
 
----
+## Configuration
 
-## Get test tokens
+Copy `web/.env.example` to `web/.env.local`. Never commit `.env.local` or put a server secret in a variable beginning with `NEXT_PUBLIC_`.
 
-- **Discord faucet (for Builder Challenge participants):** join the [QDay Discord](https://discord.gg/bYPhjmrSfK), react ✅ in `#verify`, then run `/faucet <your address>`. You get **1 tQDAY + 5 tUSD8**, once per Discord account and once per address. No Ethereum mainnet balance needed.
-- **Web faucet:** https://faucet.qday.info. Check the page for its rules.
-- **Local fork:** `make deal TO=<address>` for unlimited test balances. Nothing leaves your machine.
+| Variable | Required | Description |
+| --- | --- | --- |
+| `NEXT_PUBLIC_NETWORKS` | Yes | Comma-separated configured networks: `aevum`, `fork`, and/or `local`. |
+| `NEXT_PUBLIC_FACTORY_<NETWORK>` | Yes | `TreasuryFactory` address for the selected network. |
+| `NEXT_PUBLIC_MERCHANT_REGISTRY_<NETWORK>` | Yes | `MerchantRegistry` address for the selected network. |
+| `NEXT_PUBLIC_INVOICE_MANAGER_<NETWORK>` | Yes | `InvoiceManager` address for the selected network. |
+| `NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM` | Optional | Deployment block used to bound activity scans. |
+| `NEXT_PUBLIC_WC_PROJECT_ID` | Optional | Enables WalletConnect through Reown. Browser wallet extensions work without it. |
+| `NEXT_PUBLIC_REPO_URL` | Optional | Repository link used by the app's Docs page. |
+| `SUPABASE_URL` | Optional | Enables shared merchant profile storage. |
+| `SUPABASE_SECRET_KEY` | Optional | Server-only Supabase Secret key. Legacy `SUPABASE_SERVICE_ROLE_KEY` is also accepted. |
+| `RELAYER_PRIVATE_KEY` | Optional | Enables the preserved relayer endpoint. Use a fresh test wallet; never use a wallet holding valuable assets. |
+| `INVOICE_CHAIN_ID` | Optional | Chain used by server-side verification; defaults to `44005`. |
+| `INVOICE_RPC_URL` | Optional | RPC override for server-side verification, useful for local development. |
+| `ENABLE_AI_AGENT` | Optional | AI agent route is disabled by default; it is outside this MVP. |
 
-1 tQDAY is plenty for development: deploying `Checkout` costs well under 0.01 tQDAY.
+The relayer is optional and is not required for Treasury, merchant, delegate, or invoice flows. Keep relayer funds low. A serverless deployment may have per-instance rate limits rather than one shared global limit.
 
----
+### Hosting the web app
 
-## Deploy to Aevum testnet
+Deploy the repository to a Next.js host such as Vercel with the repository root available to the build. Set the web project's root directory to `web`; keep the root `pnpm-lock.yaml` and workspace packages available, since the app imports `packages/aevum`. Configure the same `NEXT_PUBLIC_*` contract addresses used locally, plus the optional server-side Supabase variables, in the hosting provider's environment settings. Redeploy after changing environment variables.
 
-Keep your deployer key out of files and shell history. Foundry's encrypted keystore asks for the key once and a password each time:
+### Shared merchant profiles
+
+The on-chain registry stores the merchant metadata hash; the profile name and description are off-chain data. To publish profiles so they can be read across wallets and browsers:
+
+1. Create a Supabase project.
+2. Run [`web/supabase/migrations/202612100001_merchant_profiles.sql`](web/supabase/migrations/202612100001_merchant_profiles.sql) in its SQL Editor.
+3. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in the server environment.
+
+The server checks the submitted profile hash against both the request and the merchant's current on-chain record. Profile data is presentation metadata, not payment authorization. A browser-local profile cache is used as a fallback.
+
+`web/supabase/migrations/202605180001_invoices.sql` defines an earlier invoice/subscription storage schema. The current invoice lifecycle and settlement are read from `InvoiceManager`; that SQL schema is not required for the current on-chain invoice flow.
+
+## Deploy to Aevum Testnet
+
+Public testnet deployment is a real on-chain action and requires a funded test wallet. Keep private keys out of source files and shell history. Foundry encrypted keystores can be used:
 
 ```bash
-cast wallet import aevum-deployer --interactive   # paste the key of a TEST wallet
-cast wallet address --account aevum-deployer      # fund this address from the faucet
-
-make deploy-aevum ACCOUNT=aevum-deployer          # uses real tUSD8; MERCHANT defaults to the deployer
-# MERCHANT=0x... make deploy-aevum ACCOUNT=aevum-deployer   to send payments elsewhere
+cast wallet import allocpay-deployer --interactive
+cast wallet address --account allocpay-deployer
+# Fund the address with tQDAY from the QDay faucet, then:
+make deploy-aevum ACCOUNT=allocpay-deployer
 ```
 
-Then set `NEXT_PUBLIC_CHECKOUT_AEVUM` in `web/.env.local` and add `aevum` to `NEXT_PUBLIC_NETWORKS`.
+The script deploys `MerchantRegistry`, `TreasuryFactory`, and `InvoiceManager` in dependency order, then permanently locks the InvoiceManager address in the factory. It prints the contract addresses. Configure these in the Aevum variables in `web/.env.local` and set `NEXT_PUBLIC_NETWORKS=aevum`.
 
-**Putting the web app online:** see [Deploy the web app to Vercel](#deploy-the-web-app-to-vercel). The same settings apply to any other host.
+**Deployment cautions:**
 
-> Use a wallet made only for testing. Never paste a private key into chat, an issue, or a committed file.
+- Keep the merchant admin wallet available to approve merchant registrations.
+- The factory's InvoiceManager address is locked. If the deployment is wired incorrectly, deploy a new registry/factory/manager set.
+- Each new factory creates a new Treasury namespace. Existing Treasury contracts are not upgraded or migrated automatically.
+- Record the deployment chain ID, commit, compiler settings, contract addresses, and transaction hashes before sharing the app.
+- Never deploy or test with a private key holding valuable assets.
 
-**Contract verification:** the explorer's verifier isn't working yet, so `forge verify-contract` will fail for now. Put your contract addresses and a link to the source (the exact commit) in your README and submission instead. The command, for when it's back:
+### Deployment record
 
-```bash
-forge verify-contract <address> src/Checkout.sol:Checkout --chain-id 44005 \
-  --verifier blockscout --verifier-url https://explorer-test.qday.info/api/
-```
+Fill this in for the deployment used by a demo or submission. Do not present an empty template as evidence of a live deployment.
 
----
-
-## Deploy the web app to Vercel
-
-Deploy your contract first ([above](#deploy-to-aevum-testnet)), then:
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fqday-io%2Faevum-starter-kit&root-directory=web&project-name=aevum-starter-kit&repository-name=aevum-starter-kit&env=NEXT_PUBLIC_NETWORKS%2CNEXT_PUBLIC_CHECKOUT_AEVUM%2CTRUSTED_IP_HEADER&envDefaults=%7B%22NEXT_PUBLIC_NETWORKS%22%3A%22aevum%22%2C%22TRUSTED_IP_HEADER%22%3A%22x-vercel-forwarded-for%22%7D&envDescription=Your%20Checkout%20address%20from%20%60make%20deploy-aevum%60.%20Add%20RELAYER_PRIVATE_KEY%20later%20in%20Project%20Settings%20to%20turn%20on%20gasless%20checkout.&envLink=https%3A%2F%2Fgithub.com%2Fqday-io%2Faevum-starter-kit%23deploy-the-web-app-to-vercel)
-
-The button copies this repo into your GitHub account and creates a Vercel project with **Root Directory** `web`. It asks for:
-
-| Variable | Value |
-|---|---|
-| `NEXT_PUBLIC_NETWORKS` | `aevum` (prefilled). Keep it to `aevum` online: with `fork` or `local`, visitors get a "Local fork" option that points at *their own* 127.0.0.1. |
-| `NEXT_PUBLIC_CHECKOUT_AEVUM` | Your Checkout address from `make deploy-aevum`. |
-| `TRUSTED_IP_HEADER` | `x-vercel-forwarded-for` (prefilled). The relayer rate-limits on this header, which Vercel sets and visitors can't fake. |
-
-Optional, in **Project Settings → Environment Variables** (then redeploy):
-
-| Variable | Value |
-|---|---|
-| `RELAYER_PRIVATE_KEY` | Turns on gasless checkout. A **fresh** wallet with a little tQDAY, never one that holds anything else, and never an anvil key (the relayer refuses those on Aevum). Mark it Sensitive. |
-| `NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM` | Your deploy block. The Activity page starts scanning there. |
-| `NEXT_PUBLIC_WC_PROJECT_ID` | Enables WalletConnect (mobile wallets). Free at [cloud.reown.com](https://cloud.reown.com). |
-| `NEXT_PUBLIC_REPO_URL` | Your repo, for the Docs page's Source link. |
-
-Doing it by hand instead: **Add New → Project**, import your repo, set **Root Directory** to `web`, add the variables above, and deploy. Keep the whole repo connected (not just `web/`): the app imports `packages/aevum` through the pnpm workspace, and Vercel reads `pnpm-lock.yaml` at the repo root.
-
-> **The relayer's limits live in memory.** On Vercel each function instance has its own copy, so they slow down an attacker but don't stop one. Keep only a little tQDAY in the relayer, and move the limits to a shared store (for example Upstash Redis) if your app gets real traffic.
-
----
-
-## How the checkout works
-
-`Checkout` takes one token and one merchant address. Each `orderId` (any `bytes32`) can be paid once; the money goes straight to the merchant and the `Paid(orderId, payer, amount)` event is the receipt.
-
-**Standard** (two transactions, buyer pays gas):
-
-```
-buyer ── approve(Checkout, amount) ──▶ tUSD8
-buyer ── pay(orderId, amount) ───────▶ Checkout ── transferFrom ──▶ merchant
-```
-
-**Gasless** (one signature, the buyer needs no tQDAY):
-
-```
-buyer  ── signs ReceiveWithAuthorization(from, to=Checkout, value, validAfter, validBefore, nonce) ── off-chain
-relayer ── payWithAuthorization(orderId, from, amount, …, v, r, s) ──▶ Checkout
-           Checkout ── receiveWithAuthorization ──▶ tUSD8 ──▶ Checkout ──▶ merchant
-```
-
-Design choices you can reuse:
-
-- The signed `nonce` must equal `Checkout.authorizationNonce(orderId)`. That binds the signature to one order, so a relayer can't reuse it to mark a different order as paid.
-- `receiveWithAuthorization` (not `transferWithAuthorization`) means only the Checkout can pull the funds, so nobody can front-run the signature into a plain transfer.
-- The contract doesn't know prices. Your app decides what an order costs (`priceOf` in [`web/src/lib/order.ts`](web/src/lib/order.ts)) and checks `paymentOf(orderId)` **and its amount** before delivering.
-
-The web relayer ([`web/src/app/api/relay/route.ts`](web/src/app/api/relay/route.ts)) pays gas for anyone who calls it, so it has rails. Keep them if you build on it:
-
-- It only calls `payWithAuthorization` on your Checkout, never anything else.
-- It only relays the price your app set for that order. Otherwise anyone could burn your gas with 0.000001 tUSD8 payments.
-- It skips orders that are already paid or already being submitted, and simulates before sending.
-- It refuses anvil's public keys on a real network, caps the signature window at 1 hour, and rate-limits per IP and per payer with a daily cap.
-- **The limits live in memory.** That works for `next start` on one server. On serverless hosts each instance has its own copy, so move them to a shared store (Redis, your database) before going live. Set `TRUSTED_IP_HEADER` to your host's client-IP header (`x-vercel-forwarded-for` on Vercel, `cf-connecting-ip` behind Cloudflare).
-
-Known limits of this example contract, worth fixing in yours:
-
-- **Anyone can pay any order, with any amount.** `pay(orderId, 1)` marks an order as paid for 0.000001 tUSD8, and can front-run the real buyer (whose transaction then reverts with `AlreadyPaid`). Never ship on `isPaid` alone: compare the amount (and the payer, if it matters). For production, key payments by `keccak256(payer, orderId)` or have the merchant sign each quote.
-- Use unguessable order ids (the app uses random 32 bytes). Sequential invoice numbers can be claimed in advance.
-- The merchant is fixed at deploy time, and tokens sent straight to the contract are stuck.
-
-Code to read, in order:
-
-1. [`contracts/src/Checkout.sol`](contracts/src/Checkout.sol)
-2. [`contracts/test/Checkout.t.sol`](contracts/test/Checkout.t.sol): every rule above as a test
-3. [`contracts/test/fork/AevumFork.t.sol`](contracts/test/fork/AevumFork.t.sol): the same flows against the real tUSD8
-4. [`examples/src/pay-gasless.ts`](examples/src/pay-gasless.ts): sign + relay in about 40 lines
-5. [`web/src/app/checkout/page.tsx`](web/src/app/checkout/page.tsx): both modes in the UI
-
----
-
-## Things that differ from Ethereum
-
-| | What happens | What to do |
-|---|---|---|
-| **Shanghai EVM** | Cancun opcodes (`MCOPY`, `TSTORE`/`TLOAD`, blob ops) don't exist. Code compiled for Cancun deploys fine, then reverts with `invalid opcode`. | Keep `evm_version = "shanghai"` in `foundry.toml` (already set). `make build` runs [`tools/check-shanghai.mjs`](tools/check-shanghai.mjs) to catch it. Don't use OpenZeppelin's `*Transient` contracts. |
-| **anvil hides it** | A plain `anvil --fork-url` runs Cancun, so bad bytecode passes local tests. | Always add `--hardfork shanghai` (the Makefile does). |
-| **1,000-block log limit** | `eth_getLogs` over more than 1,000 blocks fails. | Use `getLogsChunked` from `@aevum-kit/aevum`. Store your deploy block and start from there. |
-| **No WebSocket RPC** | `watchContractEvent` over WS won't connect. | Poll over HTTPS (viem's default for `http()` transports). |
-| **Explorer verification** | Not working yet. | See [Deploy](#deploy-to-aevum-testnet). |
-| **Legacy transactions** | The kit's scripts and relayer send legacy (type 0) transactions, the same as QDay's own faucet. | `--legacy` in `forge script`, `type: "legacy"` in viem. |
-
----
-
-## Project layout
-
-```
-contracts/            Foundry project
-  src/Checkout.sol      the example contract
-  src/mocks/MockUSD8.sol  local tUSD8 stand-in (anyone can mint)
-  test/                 unit tests + test/fork (real tUSD8 on a fork)
-  script/Deploy.s.sol   deploys to anvil, a fork or Aevum
-packages/aevum/       chain config, ABIs, EIP-3009 typed data, getLogsChunked
-web/                  Next.js app (wagmi + RainbowKit)
-  src/app/page.tsx        Setup check
-  src/app/checkout/       standard + gasless checkout
-  src/app/receipts/       receipt read from the chain
-  src/app/activity/       Paid events, read in 1,000-block chunks
-  src/app/api/relay/      gasless relayer (server-side)
-  src/app/globals.css     every color and font; edit to rebrand
-examples/             runnable TypeScript scripts
-tools/check-shanghai.mjs  fails the build on Cancun-only opcodes
-LICENSE, NOTICE.md     MIT license and third-party licenses
-```
-
----
+| Field | Value |
+| --- | --- |
+| Network / chain ID | QDay Aevum Testnet / `44005` |
+| Source commit | _Add deployed commit SHA_ |
+| Compiler / EVM | Solidity `0.8.24` / Shanghai |
+| tUSD8 | `0x456569838f1d43009A91ebA4263147Afd7233483` |
+| MerchantRegistry | _Add address and explorer link_ |
+| TreasuryFactory | _Add address and explorer link_ |
+| InvoiceManager | _Add address and explorer link_ |
+| Deployment transactions | _Add transaction links_ |
+| Demo URL / video | _Add link_ |
 
 ## Commands
 
-```
-make install        Fetch Solidity libs and JS packages
-make build          Compile contracts and check they are Shanghai-safe
-make test           Unit tests (local, no network)
-make test-fork      Tests against the real tUSD8 on a local fork of Aevum
-make check          Build, tests and typecheck (CI also runs pnpm build)
-make anvil          Empty local chain (31337) with Aevum's EVM rules
-make fork           Local copy of Aevum testnet on 127.0.0.1:8555 (chain 440050)
-make deploy-local   Deploy MockUSD8 + Checkout to `make anvil`
-make deploy-fork    Deploy Checkout (real tUSD8) to `make fork`
-make deploy-aevum   Deploy Checkout to Aevum testnet (ACCOUNT=<keystore>)
-make mint           `make anvil` only: mint MockUSD8 (TO=, CHECKOUT=, AMOUNT=)
-make deal           `make fork` only: give TO tUSD8 and tQDAY
-make dev            Start the web app on http://localhost:3000
-```
+| Command | Purpose |
+| --- | --- |
+| `make install` | Initialize submodules and install pnpm workspace packages |
+| `make build` | Build Solidity contracts and check Shanghai opcode compatibility |
+| `make test` | Run local Foundry unit tests (no fork tests) |
+| `make test-fork` | Run Foundry tests against an Aevum local fork |
+| `make check` | Build, run unit and fork tests, then TypeScript typechecks |
+| `make anvil` | Start an empty local Shanghai Anvil chain |
+| `make fork` | Start a local fork of Aevum on port 8555 / chain 440050 |
+| `make deploy-local` | Deploy mock token and contracts to local Anvil |
+| `make deploy-fork ADMIN=0x...` | Deploy to local Aevum fork |
+| `make deploy-aevum ACCOUNT=name` | Deploy to Aevum Testnet using a Foundry keystore |
+| `make mint TO=0x... FACTORY=0x...` | Mint mock token on local Anvil |
+| `make deal TO=0x...` | Give a wallet test balances on the local Aevum fork |
+| `make dev` | Start Next.js at `http://localhost:3000` |
 
-Examples (copy `examples/.env.example` to `examples/.env` first):
+The TypeScript scripts are run with `pnpm example check-setup`, `pnpm example pay-gasless`, and `pnpm example read-payments` after configuring `examples/.env`. These scripts and the `Checkout` ABI are retained from the starter kit as legacy examples; they are **not** the AllocPay Treasury/invoice settlement flow. The web app's active payment path is implemented by `Treasury` and `InvoiceManager`.
 
-```bash
-pnpm example check-setup      # chain, block, gas price and balances of ADDRESS
-pnpm example pay-gasless      # BUYER_KEY signs, RELAYER_KEY submits
-pnpm example read-payments    # every Paid event, 1,000 blocks at a time
-```
+## Tests and current limitations
 
----
+Foundry tests are in `contracts/test/` and cover Treasury/invoice flows, including mixed batch behavior. Run `make test` for local tests and `make test-fork` for tests against the Aevum fork. The project has not been audited by a third party; a passing test suite is not a security audit.
 
-## Submitting your project
+Known scope limits:
 
-Make it easy for judges to check your on-chain activity:
+- Recurring invoice creation and subscription renewal are not scheduled; a merchant issues each billing cycle's invoice.
+- The MVP supports the configured tUSD8 token, not arbitrary ERC-20 assets.
+- Vaults are internal budget accounts, not independently deployed wallets or contracts.
+- Invoice descriptions are represented on-chain by a metadata hash; the current rich description cache is browser-local, so it is not a shared invoice document store across devices.
+- The AI agent feature is disabled by default and is outside the MVP.
+- Batch size is capped at 35 for the MVP. Measure worst-case gas on Aevum before increasing or relying on this for production-scale billing.
+- Shared merchant profile names need Supabase configuration; payment authorization does not.
+- Contract verification and public deployment status depend on the deployment used for the demo. Add real addresses and links above before claiming they are live.
 
-- Contract addresses on Aevum testnet (`44005`), with explorer links.
-- A link to the exact commit you deployed.
-- A few transaction hashes that show your app working (the receipt page and the activity page show them).
-- A short demo video or a live URL.
+## Hackathon submission checklist
 
-Read the official rules on the DoraHacks challenge page. They win over anything here.
+- [ ] Public source repository and permissive license.
+- [ ] Describe what was built during the challenge period and credit any reused boilerplate or libraries.
+- [ ] Deployed contract addresses on Aevum Testnet with explorer links.
+- [ ] Live demo URL or short demo video.
+- [ ] Demonstrate one complete payment flow using actual Aevum testnet tUSD8.
+- [ ] Show a policy rejection and explain which on-chain rule rejected it.
+- [ ] Show Auto-pay and User-pay behavior, if both are included in the demo.
+- [ ] Show mixed-recipient batch behavior, including an invalid recipient being skipped.
+- [ ] Link the exact source commit used for deployment.
+- [ ] Include setup, architecture, limitations, and transaction evidence in the submission.
 
-### Licenses and credit
+Check the current [Aevum Builder Challenge rules](https://qday.io/builder-challenge) and [DoraHacks submission page](https://dorahacks.io/hackathon/qday/detail) for the final deadline and submission fields.
 
-The organizers confirmed that boilerplate, scaffolding and templates are allowed, as long as their license permits the use. This kit is MIT licensed, so you can build on it.
+## License and acknowledgements
 
-- Put a permissive open-source license on your repo, usually MIT or Apache 2.0.
-- If you start from this kit, keep its `LICENSE` file (or its copyright notice) and say so in your README, for example: "Based on Aevum Starter Kit (MIT, PQA Labs)".
-- Keep the original copyright and license headers in any file you copy from another project.
-- Put a short comment above any code snippet you borrow, naming the source repo, author and license.
-- List your third-party dependencies and their licenses in your README or a `NOTICE` file. [NOTICE.md](NOTICE.md) shows one way to do it.
-- If you copy a whole directory or library, keep its original `LICENSE` file in that folder.
-
----
-
-## FAQ
-
-**Do I have to use `Checkout`?** No. It's an example. Keep the parts you need (`packages/aevum`, the chunked log reader, the setup checker) and replace the rest.
-
-**Can I use account abstraction?** It isn't required for this challenge, and there's no officially supported bundler or paymaster. A normal wallet plus tUSD8 payments is enough. To spare users gas, use the gasless checkout in this kit (EIP-3009 with a relayer). For budgets, limits, expiry and revoke, write them into your own contract. You can deploy your own ERC-4337 setup if you want to, but the team won't support or debug it.
-
-**Can I use Hardhat?** Yes. Set `evmVersion: "shanghai"` in the Solidity settings, and `hardfork: "shanghai"` for the Hardhat network.
-
-**My transaction fails with `invalid opcode`.** You compiled for Cancun. See [Things that differ from Ethereum](#things-that-differ-from-ethereum).
-
-**`eth_getLogs` errors on a big range.** Split it into 1,000-block chunks with `getLogsChunked`.
-
-**Where do I ask for help?** In the [QDay Discord](https://discord.gg/bYPhjmrSfK)'s Builder Challenge channels (verify first to see them), Monday to Friday, 10:00 to 18:00 HKT.
-
-**`pnpm audit` reports high advisories in `zod` and `decode-uri-component`.** Both come in through WalletConnect (`@reown/appkit-wallet` pins `zod` 3.22.4; `@walletconnect/utils` 2.21 uses `query-string`). They run only in the browser, are only reached when you set `NEXT_PUBLIC_WC_PROJECT_ID`, and at worst slow down the user's own tab. The relay route doesn't load them. The fix is upstream: RainbowKit moving to wagmi 3 brings WalletConnect 2.26, which drops `query-string`. Forcing newer versions with `pnpm.overrides` swaps in major versions WalletConnect wasn't tested with, so the kit doesn't.
-
----
-
-MIT licensed, © 2026 PQA Labs. See [LICENSE](LICENSE). Third-party licenses are listed in [NOTICE.md](NOTICE.md).
+This repository is MIT licensed; see [`LICENSE`](LICENSE). Third-party notices and dependency license information are in [`NOTICE.md`](NOTICE.md). Solidity dependencies are kept under `contracts/lib/` with their own licenses.

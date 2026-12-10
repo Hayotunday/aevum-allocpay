@@ -13,10 +13,12 @@
   "dependencies": {
     "@aevum-kit/aevum": "workspace:*",
     "@rainbow-me/rainbowkit": "2.2.11",
+    "@supabase/supabase-js": "^2.120.0",
     "@tanstack/react-query": "5.90.2",
-    "next": "16.4.3",
+    "next": "16.5.0",
     "react": "19.2.0",
     "react-dom": "19.2.0",
+    "sonner": "^2.0.8",
     "viem": "2.57.12",
     "wagmi": "2.19.5"
   },

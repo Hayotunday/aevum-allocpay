@@ -5,27 +5,34 @@ export type NetworkKey = "aevum" | "fork" | "local";
 
 export interface Network {
   key: NetworkKey;
-  /** Short name for the network switcher. */
   label: string;
   chain: Chain;
-  /** Your Checkout on this network, if you deployed one. */
   checkout?: Address;
-  /** Only scan events from this block onward on the Activity page. */
+  /** TreasuryFactory on this network. */
+  factory?: Address;
+  /** MerchantRegistry on this network. */
+  merchantRegistry?: Address;
+  /** InvoiceManager on this network. */
+  invoiceManager?: Address;
+  /** Block from which Activity & Event discovery scans logs. */
   deployBlock?: bigint;
-  /** Explorer links only make sense on the real testnet. */
   hasExplorer: boolean;
 }
 
-const address = (v: string | undefined): Address | undefined => (v && isAddress(v.trim()) ? (v.trim() as Address) : undefined);
-const block = (v: string | undefined): bigint | undefined => (v && /^\d+$/.test(v.trim()) ? BigInt(v.trim()) : undefined);
+const address = (v: string | undefined): Address | undefined =>
+  v && isAddress(v.trim()) ? (v.trim() as Address) : undefined;
+const block = (v: string | undefined): bigint | undefined =>
+  v && /^\d+$/.test(v.trim()) ? BigInt(v.trim()) : undefined;
 
-// NEXT_PUBLIC_* values must be written out in full so Next.js can inline them into the browser bundle.
 const all: Record<NetworkKey, Network> = {
   aevum: {
     key: "aevum",
     label: "Aevum testnet",
     chain: aevumTestnet,
     checkout: address(process.env.NEXT_PUBLIC_CHECKOUT_AEVUM),
+    factory: address(process.env.NEXT_PUBLIC_FACTORY_AEVUM),
+    merchantRegistry: address(process.env.NEXT_PUBLIC_MERCHANT_REGISTRY_AEVUM),
+    invoiceManager: address(process.env.NEXT_PUBLIC_INVOICE_MANAGER_AEVUM),
     deployBlock: block(process.env.NEXT_PUBLIC_DEPLOY_BLOCK_AEVUM),
     hasExplorer: true,
   },
@@ -34,6 +41,9 @@ const all: Record<NetworkKey, Network> = {
     label: "Local fork",
     chain: aevumFork,
     checkout: address(process.env.NEXT_PUBLIC_CHECKOUT_FORK),
+    factory: address(process.env.NEXT_PUBLIC_FACTORY_FORK),
+    merchantRegistry: address(process.env.NEXT_PUBLIC_MERCHANT_REGISTRY_FORK),
+    invoiceManager: address(process.env.NEXT_PUBLIC_INVOICE_MANAGER_FORK),
     deployBlock: block(process.env.NEXT_PUBLIC_DEPLOY_BLOCK_FORK),
     hasExplorer: false,
   },
@@ -42,6 +52,9 @@ const all: Record<NetworkKey, Network> = {
     label: "Local anvil",
     chain: localAnvil,
     checkout: address(process.env.NEXT_PUBLIC_CHECKOUT_LOCAL),
+    factory: address(process.env.NEXT_PUBLIC_FACTORY_LOCAL),
+    merchantRegistry: address(process.env.NEXT_PUBLIC_MERCHANT_REGISTRY_LOCAL),
+    invoiceManager: address(process.env.NEXT_PUBLIC_INVOICE_MANAGER_LOCAL),
     deployBlock: undefined,
     hasExplorer: false,
   },
@@ -52,24 +65,32 @@ const requested = (process.env.NEXT_PUBLIC_NETWORKS ?? "aevum")
   .map((k) => k.trim())
   .filter((k): k is NetworkKey => k in all);
 
-/** The networks the app offers, in the order of NEXT_PUBLIC_NETWORKS. The first one is the default. */
 export const networks: [Network, ...Network[]] = (() => {
   const keys = [...new Set(requested)];
-  const list = (keys.length ? keys : (["aevum"] as NetworkKey[])).map((k) => all[k]);
+  const list = (keys.length ? keys : (["aevum"] as NetworkKey[])).map(
+    (k) => all[k],
+  );
   return list as [Network, ...Network[]];
 })();
 
 export const defaultNetwork = networks[0];
 
-export function networkByChainId(chainId: number | undefined): Network | undefined {
+export function networkByChainId(
+  chainId: number | undefined,
+): Network | undefined {
   return networks.find((n) => n.chain.id === chainId);
 }
 
-export function networkByKey(key: string | null | undefined): Network | undefined {
+export function networkByKey(
+  key: string | null | undefined,
+): Network | undefined {
   return networks.find((n) => n.key === key);
 }
 
-export const walletConnectProjectId = process.env.NEXT_PUBLIC_WC_PROJECT_ID || undefined;
+export const walletConnectProjectId =
+  process.env.NEXT_PUBLIC_WC_PROJECT_ID || undefined;
 
-/** Where the "Source" links and the clone command on the Docs page point. Override it for a fork or a preview deploy. */
-export const repoUrl = (process.env.NEXT_PUBLIC_REPO_URL?.trim() || "https://github.com/qday-io/aevum-starter-kit").replace(/\.git$|\/+$/g, "");
+export const repoUrl = (
+  process.env.NEXT_PUBLIC_REPO_URL?.trim() ||
+  "https://github.com/qday-io/aevum-starter-kit"
+).replace(/\.git$|\/+$/g, "");

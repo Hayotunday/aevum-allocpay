@@ -1,6 +1,17 @@
 import type { Address, Hex } from "viem";
 import { tusd8Domain } from "./contracts";
 
+/** EIP-2612 Permit typed data for `Treasury.depositWithPermit`. */
+export const permitTypes = {
+  Permit: [
+    { name: "owner", type: "address" },
+    { name: "spender", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "nonce", type: "uint256" },
+    { name: "deadline", type: "uint256" },
+  ],
+} as const;
+
 /** EIP-712 types for the message a buyer signs to pay `Checkout.payWithAuthorization`. */
 export const receiveWithAuthorizationTypes = {
   ReceiveWithAuthorization: [
@@ -15,20 +26,13 @@ export const receiveWithAuthorizationTypes = {
 
 export interface CheckoutAuthorization {
   from: Address;
-  /** Must be the Checkout contract. */
   to: Address;
   value: bigint;
   validAfter: bigint;
   validBefore: bigint;
-  /** Must be `Checkout.authorizationNonce(orderId)`. */
   nonce: Hex;
 }
 
-/**
- * Typed data for `signTypedData` (viem / wagmi). Pass the result straight to the wallet.
- *
- *   const sig = await walletClient.signTypedData({ account, ...checkoutTypedData(...) })
- */
 export function checkoutTypedData(chainId: number, token: Address, message: CheckoutAuthorization) {
   return {
     domain: tusd8Domain(chainId, token),
@@ -38,7 +42,6 @@ export function checkoutTypedData(chainId: number, token: Address, message: Chec
   };
 }
 
-/** A signature window that is valid at once (validAfter = 0, so clock drift can't reject it) and lasts `seconds`. */
 export function authorizationWindow(seconds = 600, nowMs = Date.now()) {
   const now = BigInt(Math.floor(nowMs / 1000));
   return { validAfter: 0n, validBefore: now + BigInt(seconds) };

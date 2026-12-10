@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { formatUnits, isHash, isHex, parseEventLogs, parseUnits, type Hex } from "viem";
 import { useReadContract, useTransactionReceipt } from "wagmi";
 import { useToken } from "@/components/useToken";
+import { CopyButton } from "@/components/CopyButton";
 import { networkByChainId } from "@/lib/env";
 import { useNetwork } from "@/lib/network";
 import { orderLabel, priceOf } from "@/lib/order";
@@ -111,11 +112,11 @@ export default function ReceiptPage() {
             )}
             <dl className="kv">
               <dt>Order id</dt>
-              <dd>{orderId}</dd>
+              <dd><span className="copy-inline">{orderId}<CopyButton value={orderId} label="order id" /></span></dd>
               <dt>Payer</dt>
-              <dd>{hasExplorer ? <a href={addressUrl(p!.payer)} target="_blank" rel="noreferrer">{p!.payer}</a> : p!.payer}</dd>
+              <dd><span className="copy-inline">{hasExplorer ? <a href={addressUrl(p!.payer)} target="_blank" rel="noreferrer">{p!.payer}</a> : p!.payer}<CopyButton value={p!.payer} label="payer address" /></span></dd>
               <dt>Checkout</dt>
-              <dd>{checkoutAddress}</dd>
+              <dd><span className="copy-inline">{checkoutAddress}<CopyButton value={checkoutAddress} label="checkout address" /></span></dd>
               {txMatches && receipt.data && (
                 <>
                   <dt>Block</dt>
@@ -123,9 +124,9 @@ export default function ReceiptPage() {
                   <dt>Gas used</dt>
                   <dd>{receipt.data.gasUsed.toString()}</dd>
                   <dt>Submitted by</dt>
-                  <dd>{receipt.data.from}</dd>
+                  <dd><span className="copy-inline">{receipt.data.from}<CopyButton value={receipt.data.from} label="submitter address" /></span></dd>
                   <dt>Transaction</dt>
-                  <dd>{hasExplorer ? <a href={txUrl(tx!)} target="_blank" rel="noreferrer">{tx}</a> : tx}</dd>
+                  <dd><span className="copy-inline">{hasExplorer ? <a href={txUrl(tx!)} target="_blank" rel="noreferrer">{tx}</a> : tx}<CopyButton value={tx!} label="transaction hash" /></span></dd>
                 </>
               )}
             </dl>
@@ -141,7 +142,7 @@ export default function ReceiptPage() {
 
       <p className="fine">
         This page trusts nothing but the chain: it calls <code>Checkout.paymentOf(orderId)</code> and checks the amount. Your backend should
-        do the same before it ships an order. <Link href="/checkout">New order</Link>
+        do the same before it ships an order. <Link href="/invoices">Open invoice inbox</Link>
       </p>
     </main>
   );

@@ -34,3 +34,33 @@ export async function getLogsChunked<E extends AbiEvent>(
   }
   return out as GetLogsReturnType<E>;
 }
+
+export interface ChunkedAddressLogsArgs {
+  address: Address;
+  fromBlock: bigint;
+  toBlock?: bigint;
+  /** Blocks per request. Aevum rejects more than 1,000. */
+  step?: bigint;
+  onProgress?: (done: bigint, total: bigint) => void;
+}
+
+/**
+ * Fetch all raw logs for a contract in ≤1,000-block requests so callers can decode
+ * multiple events in one RPC pass with `parseEventLogs`.
+ */
+export async function getAllLogsChunked(
+  client: PublicClient,
+  { address, fromBlock, toBlock, step = MAX_LOG_RANGE, onProgress }: ChunkedAddressLogsArgs,
+) {
+  if (step < 1n || step > MAX_LOG_RANGE) throw new Error(`step must be between 1 and ${MAX_LOG_RANGE}`);
+  const end = toBlock ?? (await client.getBlockNumber());
+  const total = end >= fromBlock ? end - fromBlock + 1n : 0n;
+  const out = [];
+  for (let start = fromBlock; start <= end; start += step) {
+    const stop = start + step - 1n > end ? end : start + step - 1n;
+    const logs = await client.getLogs({ address, fromBlock: start, toBlock: stop });
+    out.push(...logs);
+    onProgress?.(stop - fromBlock + 1n, total);
+  }
+  return out;
+}

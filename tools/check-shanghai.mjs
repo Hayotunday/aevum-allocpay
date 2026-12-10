@@ -24,6 +24,9 @@ function findBad(hex) {
   const bad = [];
   for (let i = 0; i < end; i++) {
     const op = code[i];
+    // Solidity appends embedded creation-code data after an INVALID terminator when a contract
+    // deploys another contract with `new`; that data has its own metadata and isn't executable here.
+    if (op === 0xfe) break;
     if (CANCUN_ONLY[op]) bad.push(`${CANCUN_ONLY[op]} at byte ${i}`);
     if (op >= 0x60 && op <= 0x7f) i += op - 0x5f;
   }

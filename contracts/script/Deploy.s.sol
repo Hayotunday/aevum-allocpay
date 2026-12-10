@@ -3,53 +3,75 @@ pragma solidity ^0.8.24;
 
 import {Script, console} from "forge-std/Script.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {Checkout} from "../src/Checkout.sol";
-import {MockUSD8} from "../src/mocks/MockUSD8.sol";
+import {InvoiceManager} from "src/InvoiceManager.sol";
+import {MerchantRegistry} from "src/MerchantRegistry.sol";
+import {TreasuryFactory} from "src/TreasuryFactory.sol";
+import {MockUSD8} from "src/mocks/MockUSD8.sol";
 
-/// @notice Deploys Checkout.
-///   - Aevum testnet and `make fork`: uses the real tUSD8.
-///   - `make anvil` (chain 31337) only: deploys MockUSD8 first and mints 1,000 to the deployer.
-///   - Anywhere else it stops, rather than deploy a token anyone can mint.
-///   MERCHANT (optional env) receives payments; defaults to the deployer. anvil's public
-///   accounts are refused as merchant outside local chains: anyone could take that money.
-///
-///   make deploy-local                         # anvil on 127.0.0.1:8545
-///   make deploy-aevum ACCOUNT=deployer        # uses a keystore made with `cast wallet import`
+/// @notice Deploys MerchantRegistry, TreasuryFactory, and InvoiceManager in strict dependency order,
+///         then permanently locks InvoiceManager on TreasuryFactory.
 contract Deploy is Script {
-    address constant AEVUM_TUSD8 = 0x456569838f1d43009A91ebA4263147Afd7233483;
-    uint256 constant ANVIL_CHAIN = 31337;
-    uint256 constant FORK_CHAIN = 440050;
-    /// anvil's default accounts come from this public mnemonic.
-    string constant ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
+  address constant AEVUM_TUSD8 = 0x456569838f1d43009A91ebA4263147Afd7233483;
+  uint256 constant AEVUM_CHAIN = 44005;
+  uint256 constant ANVIL_CHAIN = 31337;
+  uint256 constant FORK_CHAIN = 440050;
+  string constant ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 
-    function run() external returns (Checkout checkout, address token) {
-        vm.startBroadcast();
-        (, address deployer,) = vm.readCallers();
-        address merchant = vm.envOr("MERCHANT", deployer);
-        bool local = block.chainid == ANVIL_CHAIN || block.chainid == FORK_CHAIN;
-        require(local || !isAnvilAccount(merchant), "MERCHANT is a public anvil account. Use your own address.");
+  function run()
+    external
+    returns (
+      MerchantRegistry merchantRegistry,
+      TreasuryFactory treasuryFactory,
+      InvoiceManager invoiceManager,
+      address token
+    )
+  {
+    vm.startBroadcast();
+    (, address deployer,) = vm.readCallers();
 
-        if (AEVUM_TUSD8.code.length > 0) {
-            token = AEVUM_TUSD8;
-        } else {
-            require(block.chainid == ANVIL_CHAIN, "tUSD8 not found on this chain. Check the RPC (Aevum testnet is 44005).");
-            MockUSD8 mock = new MockUSD8();
-            mock.mint(deployer, 1_000e6);
-            token = address(mock);
-        }
-        checkout = new Checkout(IERC20(token), merchant);
-        vm.stopBroadcast();
+    bool local = block.chainid == ANVIL_CHAIN || block.chainid == FORK_CHAIN;
+    require(local || block.chainid == AEVUM_CHAIN, "Unsupported network");
+    require(local || !isAnvilAccount(deployer), "Refusing to deploy from a public anvil account");
+    address merchantAdmin = vm.envOr("MERCHANT_ADMIN", deployer);
+    require(merchantAdmin != address(0), "Invalid merchant admin");
 
-        console.log("chainId  ", block.chainid);
-        console.log("token    ", token);
-        console.log("merchant ", merchant);
-        console.log("Checkout ", address(checkout));
+    if (block.chainid == ANVIL_CHAIN) {
+      MockUSD8 mock = new MockUSD8();
+      mock.mint(deployer, 1_000e6);
+      token = address(mock);
+    } else {
+      require(AEVUM_TUSD8.code.length > 0, "tUSD8 not found on this chain");
+      token = AEVUM_TUSD8;
     }
 
-    function isAnvilAccount(address a) internal pure returns (bool) {
-        for (uint32 i = 0; i < 10; i++) {
-            if (vm.addr(vm.deriveKey(ANVIL_MNEMONIC, i)) == a) return true;
-        }
-        return false;
+    // Section 20 deployment order:
+    // 1. Deploy MerchantRegistry (admin-gated approval)
+    merchantRegistry = new MerchantRegistry(merchantAdmin);
+    // 2. Deploy TreasuryFactory with tUSD8 and MerchantRegistry
+    treasuryFactory = new TreasuryFactory(IERC20(token), merchantRegistry);
+    // 3. Deploy InvoiceManager with MerchantRegistry and TreasuryFactory
+    invoiceManager = new InvoiceManager(merchantRegistry, treasuryFactory);
+    // 4 & 5. One-time protected setup & permanent lock
+    treasuryFactory.setInvoiceManager(address(invoiceManager));
+    require(
+      treasuryFactory.invoiceManager() == address(invoiceManager) && treasuryFactory.invoiceManagerLocked(),
+      "InvoiceManager lock verification failed"
+    );
+
+    vm.stopBroadcast();
+
+    console.log("chainId          ", block.chainid);
+    console.log("token            ", token);
+    console.log("MerchantAdmin    ", merchantAdmin);
+    console.log("MerchantRegistry ", address(merchantRegistry));
+    console.log("TreasuryFactory  ", address(treasuryFactory));
+    console.log("InvoiceManager   ", address(invoiceManager));
+  }
+
+  function isAnvilAccount(address a) internal pure returns (bool) {
+    for (uint32 i = 0; i < 10; i++) {
+      if (vm.addr(vm.deriveKey(ANVIL_MNEMONIC, i)) == a) return true;
     }
+    return false;
+  }
 }

@@ -314,7 +314,9 @@ relayer → payWithAuthorization(...) → Checkout
               <li><code>contracts/test/Checkout.t.sol</code>: every rule above as a test</li>
               <li><code>contracts/test/fork/AevumFork.t.sol</code>: the same flows against the real tUSD8</li>
               <li><code>examples/src/pay-gasless.ts</code>: sign and relay in about 40 lines</li>
-              <li><code>web/src/app/checkout/page.tsx</code>: both modes in the UI</li>
+              <li><code>web/src/app/checkout/LegacyCheckout.tsx</code>: legacy checkout UI</li>
+              <li><code>web/src/app/invoices/page.tsx</code>: customer invoice inbox and Vault connections</li>
+              <li><code>web/src/app/merchants/invoices/page.tsx</code>: merchant invoice desk</li>
             </ol>
           </section>
 
