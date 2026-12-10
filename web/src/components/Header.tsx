@@ -1,6 +1,7 @@
 "use client";
 
 import { ConnectButton } from "@rainbow-me/rainbowkit";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAccount } from "wagmi";
@@ -8,7 +9,7 @@ import { networkByChainId } from "@/lib/env";
 import { useNetwork } from "@/lib/network";
 import { useMerchantDirectory } from "@/lib/useMerchantDirectory";
 import { useTreasury } from "@/lib/useTreasury";
-import { BankIcon, BrandWalletIcon, PlusIcon } from "./Icons";
+import { BrandWalletIcon, PlusIcon } from "./Icons";
 import { CopyButton } from "./CopyButton";
 
 function shortAddress(value: string) {
@@ -69,9 +70,15 @@ export function Header() {
             }}
           >
             <Link href="/" className="brand">
-              <span className="brand-mark" aria-hidden="true">
-                <BankIcon size={17} />
-              </span>
+              <Image
+                src="/allocpay-mark.svg"
+                alt=""
+                aria-hidden="true"
+                width={32}
+                height={32}
+                className="brand-logo-mark"
+                priority
+              />
               <span className="brand-name">AllocPay</span>
             </Link>
 

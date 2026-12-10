@@ -14,14 +14,5 @@
     "typecheck": "pnpm -r typecheck",
     "example": "pnpm --filter examples run",
     "check:shanghai": "node tools/check-shanghai.mjs contracts/out"
-  },
-  "pnpm": {
-    "overrides": {
-      "@base-org/account": "2.2.0",
-      "ws@>=8.0.0 <8.21.0": "^8.21.0"
-    },
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }

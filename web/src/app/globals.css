@@ -2022,6 +2022,12 @@ main.shell {
   font: 600 18px/1 var(--font-display);
   letter-spacing: -0.03em;
 }
+.brand-logo-mark {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+}
 .nav {
   flex-wrap: nowrap;
   gap: 2px;
