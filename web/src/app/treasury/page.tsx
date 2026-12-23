@@ -1353,6 +1353,7 @@ export default function TreasuryOverviewPage() {
               >
                 EIP-2612 Permit (1 tx)
               </button>
+              {/* Keep the two-transaction fallback hidden while Permit is the default path.
               <button
                 type="button"
                 role="tab"
@@ -1361,6 +1362,7 @@ export default function TreasuryOverviewPage() {
               >
                 Standard Approve + Deposit
               </button>
+              */}
             </div>
 
             <div
@@ -1373,27 +1375,14 @@ export default function TreasuryOverviewPage() {
                 lineHeight: 1.5,
               }}
             >
-              {depositMode === "permit" ? (
-                <>
-                  <strong style={{ color: "var(--text)" }}>
-                    Recommended · Faster &amp; less gas:
-                  </strong>{" "}
-                  Sign a free off-chain approval message (valid 15 min) and
-                  confirm 1 transaction to deposit directly via{" "}
-                  <code className="mono">depositWithPermit()</code>.
-                </>
-              ) : (
-                <>
-                  <strong style={{ color: "var(--text)" }}>
-                    2-step fallback:
-                  </strong>{" "}
-                  First sends an on-chain{" "}
-                  <code className="mono">tUSD8.approve()</code> transaction if
-                  allowance is low, then sends{" "}
-                  <code className="mono">Treasury.deposit()</code>. Use this if
-                  your wallet blocks typed-data signatures.
-                </>
-              )}
+              <>
+                <strong style={{ color: "var(--text)" }}>
+                  EIP-2612 Permit · 1 on-chain transaction:
+                </strong>{" "}
+                Sign a free off-chain approval message (valid 15 min), then
+                confirm one transaction to deposit directly via{" "}
+                <code className="mono">depositWithPermit()</code>.
+              </>
             </div>
 
             <label className="field-label">
