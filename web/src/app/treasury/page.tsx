@@ -84,7 +84,7 @@ export default function TreasuryOverviewPage() {
   const [showDeposit, setShowDeposit] = useState(false);
   const [depositAmt, setDepositAmt] = useState("");
   const [depositMode, setDepositMode] = useState<"permit" | "approve">(
-    "permit",
+    "approve",
   );
 
   const [showWithdraw, setShowWithdraw] = useState(false);
@@ -1345,6 +1345,7 @@ export default function TreasuryOverviewPage() {
             </div>
 
             <div className="segmented-toggle" role="tablist">
+              {/* EIP-2612 Permit is temporarily hidden.
               <button
                 type="button"
                 role="tab"
@@ -1353,7 +1354,7 @@ export default function TreasuryOverviewPage() {
               >
                 EIP-2612 Permit (1 tx)
               </button>
-              {/* Keep the two-transaction fallback hidden while Permit is the default path.
+              */}
               <button
                 type="button"
                 role="tab"
@@ -1362,7 +1363,6 @@ export default function TreasuryOverviewPage() {
               >
                 Standard Approve + Deposit
               </button>
-              */}
             </div>
 
             <div
@@ -1377,11 +1377,12 @@ export default function TreasuryOverviewPage() {
             >
               <>
                 <strong style={{ color: "var(--text)" }}>
-                  EIP-2612 Permit · 1 on-chain transaction:
+                  Standard approval · 2 steps:
                 </strong>{" "}
-                Sign a free off-chain approval message (valid 15 min), then
-                confirm one transaction to deposit directly via{" "}
-                <code className="mono">depositWithPermit()</code>.
+                If the current allowance is too low, first confirm an on-chain{" "}
+                <code className="mono">tUSD8.approve()</code> transaction, then
+                confirm the <code className="mono">Treasury.deposit()</code>{" "}
+                transaction.
               </>
             </div>
 
